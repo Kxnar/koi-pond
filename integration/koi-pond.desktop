@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Koi Pond
+Comment=Change ASCII wallpaper colours and animation
+Icon=preferences-desktop-wallpaper
+Exec=koi-pond
+Terminal=false
+Categories=Settings;DesktopSettings;
+Keywords=wallpaper;pond;fish;animation;ASCII;
+Actions=Toggle;
+
+[Desktop Action Toggle]
+Name=Toggle animation
+Exec=koi-pond toggle --notify

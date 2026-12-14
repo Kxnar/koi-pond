@@ -1,0 +1,52 @@
+# Save to apply immediately. Motion always stops when unplugged.
+animate = true
+fps = 30
+speed = 1.0
+# auto uses the reference colours on Caelus and follows other desktop themes.
+# "reference" keeps the original pond, "desktop" always uses desktop colours.
+palette = "desktop"
+
+# Any colour below can also be set here to override every preset.
+# Use a hex value or a role in the current desktop palette, e.g. gold = "accent".
+[overrides]
+
+[reference]
+water = "#19191b"
+wave = "#304849"
+glint = "#496464"
+pad_dark = "#203024"
+pad = "#467042"
+rim = "#619459"
+vein = "#385c39"
+violet = "#b58acb"
+pearl = "#ebddf6"
+pollen = "#efbb57"
+ivory = "#e5ded5"
+scarlet = "#df4834"
+copper = "#a83a29"
+gold = "#efb449"
+honey = "#c88025"
+fin = "#a5a4a2"
+silk = "#b9b4ad"
+eye = "#100f13"
+
+# Desktop palette role and its intensity against the water, or a hex colour.
+[desktop]
+water = "bg"
+wave = "cyan 0.21"
+glint = "cyan 0.4"
+pad_dark = "green 0.14"
+pad = "green 0.46"
+rim = "green_bright 0.6"
+vein = "green 0.33"
+violet = "magenta 0.8"
+pearl = "fg"
+pollen = "accent_bright"
+ivory = "fg"
+scarlet = "accent"
+copper = "accent 0.67"
+gold = "accent_bright"
+honey = "accent 0.85"
+fin = "fg_muted 0.77"
+silk = "fg_muted"
+eye = "bg"

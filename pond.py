@@ -1,0 +1,65 @@
+import ctypes as ct
+import os
+import re
+import tomllib
+from pathlib import Path
+import cairo
+
+CONFIG = Path(os.environ.get('XDG_CONFIG_HOME', Path.home()/'.config'))
+THEMES = CONFIG/'desktop-theme'
+SETTINGS = CONFIG/'koi-pond'/'pond.toml'
+ROLES = 'water wave glint pad_dark pad rim vein violet pearl pollen ivory scarlet copper gold honey fin silk eye'.split()
+Colors = ct.c_uint32 * len(ROLES)
+lib = ct.CDLL(str(Path(__file__).with_name('libpond.so')))
+lib.pond_new.argtypes = (ct.c_int, ct.c_int)
+lib.pond_new.restype = ct.c_void_p
+lib.pond_render.argtypes = (ct.c_void_p, ct.c_double, Colors, ct.c_void_p)
+lib.pond_free.argtypes = (ct.c_void_p,)
+lib.pond_render.restype = lib.pond_free.restype = None
+
+
+def read_config():
+    cfg = tomllib.loads(SETTINGS.read_text())
+    theme = (THEMES/'current').read_text().strip()
+    desktop = tomllib.loads((THEMES/'palettes'/f'{theme}.toml').read_text())['colors']
+    preset = cfg['palette']
+    if preset == 'auto':
+        preset = 'reference' if theme == 'caelus' else 'desktop'
+    if preset not in ('reference', 'desktop'):
+        raise ValueError('Expected auto, reference or desktop')
+    if type(cfg['animate']) is not bool or not 1 <= cfg['fps'] <= 60 or not .05 <= cfg['speed'] <= 5:
+        raise ValueError('Expected animate true/false, fps 1–60, speed 0.05–5')
+    rgb = {}
+    for role in ROLES:
+        name, *amount = cfg.get('overrides', {}).get(role, cfg[preset][role]).split()
+        value = desktop.get(name, name)
+        if not re.fullmatch('#[0-9a-fA-F]{6}', value):
+            raise ValueError(f'Invalid colour for {role}: {value}')
+        weight = float(amount[0]) if amount else 1.
+        if not 0 <= weight <= 1 or len(amount)>1:
+            raise ValueError(f'Invalid intensity for {role}')
+        base = rgb.get('water', 0)
+        target = int(value[1:], 16)
+        rgb[role] = 0
+        for shift in (0, 8, 16):
+            bg = (base >> shift) & 255
+            fg = (target >> shift) & 255
+            rgb[role] |= round(bg + (fg - bg) * weight) << shift
+    return cfg, theme, Colors(*rgb.values())
+
+
+class Canvas:
+    def __init__(self, width, height):
+        self.pixels = (ct.c_uint32*(width*height))()
+        self.image = cairo.ImageSurface.create_for_data(self.pixels, cairo.FORMAT_RGB24, width, height)
+        self.handle = lib.pond_new(width, height)
+
+    def render(self, t, colors):
+        self.image.flush()
+        lib.pond_render(self.handle, t, colors, self.pixels)
+        self.image.mark_dirty()
+        return self.image
+
+    def __del__(self):
+        if hasattr(self, 'handle'):
+            lib.pond_free(self.handle)

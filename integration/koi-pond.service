@@ -1,0 +1,14 @@
+[Unit]
+Description=ASCII koi pond wallpaper
+PartOf=graphical-session.target
+After=graphical-session.target
+ConditionEnvironment=WAYLAND_DISPLAY
+
+[Service]
+Environment=GDK_BACKEND=wayland
+ExecStart=/usr/bin/python3 %h/.local/src/koi-pond/wallpaper.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=hyprland-session.target
