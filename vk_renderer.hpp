@@ -440,6 +440,21 @@ struct VkOutput {
             }
         }
 
+        uint32_t pm_count = 0;
+        vkGetPhysicalDeviceSurfacePresentModesKHR(ctx->phys, surface, &pm_count, nullptr);
+        std::vector<int32_t> pms(pm_count);
+        if (pm_count)
+            vkGetPhysicalDeviceSurfacePresentModesKHR(ctx->phys, surface, &pm_count, pms.data());
+        int32_t present_mode = VK_PRESENT_MODE_FIFO_KHR;
+        for (int32_t pm : pms) {
+            if (pm == VK_PRESENT_MODE_MAILBOX_KHR) {
+                present_mode = VK_PRESENT_MODE_MAILBOX_KHR;
+                break;
+            }
+            if (pm == VK_PRESENT_MODE_IMMEDIATE_KHR)
+                present_mode = VK_PRESENT_MODE_IMMEDIATE_KHR;
+        }
+
         uint32_t img_count = std::max(caps.minImageCount, 2u);
         if (caps.maxImageCount > 0 && img_count > caps.maxImageCount)
             img_count = caps.maxImageCount;
@@ -456,7 +471,7 @@ struct VkOutput {
         sc.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
         sc.preTransform = caps.currentTransform;
         sc.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-        sc.presentMode = VK_PRESENT_MODE_FIFO_KHR;
+        sc.presentMode = present_mode;
         sc.clipped = VK_TRUE;
         if (vkCreateSwapchainKHR(ctx->device, &sc, nullptr, &swapchain) != VK_SUCCESS) {
             destroy();
@@ -849,8 +864,10 @@ struct VkOutput {
         }
 
         uint32_t img_idx = 0;
-        VkResult ar = vkAcquireNextImageKHR(ctx->device, swapchain, ~0ULL, img_avail,
+        VkResult ar = vkAcquireNextImageKHR(ctx->device, swapchain, 5000000ULL, img_avail,
                                             VK_NULL_HANDLE, &img_idx);
+        if (ar == VK_TIMEOUT || ar == VK_NOT_READY)
+            return true; // Compositor hasn't released a swapchain image (e.g. locked/hidden)
         if (ar == VK_ERROR_OUT_OF_DATE_KHR)
             return false;
         if (ar != VK_SUCCESS && ar != VK_SUBOPTIMAL_KHR)

@@ -607,6 +607,7 @@ struct Output {
     bool configured = false;
     bool frame_pending = false;
     bool needs_static_redraw = true;
+    double last_frame_time = 0.0;
     int last_slot = -1;
 
     ShmBuffer slots[2];
@@ -669,9 +670,25 @@ struct App {
     Config cfg;
     bool has_cfg = false;
     bool ac = false;
-    double elapsed = 0.0;
-    double last_tick = 0.0;
+    double clock_elapsed = 0.0;
+    double clock_mono = 0.0;
+    double clock_speed = 0.0;
     bool animating = false;
+
+    double current_t(double now = -1.0) const {
+        if (clock_speed <= 0.0)
+            return clock_elapsed;
+        if (now < 0.0)
+            now = mono_now();
+        return clock_elapsed + std::max(0.0, now - clock_mono) * clock_speed;
+    }
+
+    void sync_clock() {
+        double now = mono_now();
+        clock_elapsed = current_t(now);
+        clock_mono = now;
+        clock_speed = (has_cfg && ac && cfg.animate) ? cfg.speed : 0.0;
+    }
 
     // Hyprland covered / DPMS-off outputs
     std::set<std::pair<int, int>> covered_coords;
@@ -771,8 +788,8 @@ struct App {
             o.pond = std::make_unique<Pond>(o.width, o.height, true);
 
         bool force_full = newly_created || buf.prev_grid.empty();
-        o.pond->drawDamageWithState(elapsed, cfg.colors, buf.pixels, buf.prev_grid, buf.prev_water,
-                                    &o.damage, force_full);
+        o.pond->drawDamageWithState(current_t(), cfg.colors, buf.pixels, buf.prev_grid,
+                                    buf.prev_water, &o.damage, force_full);
         o.last_slot = slot_idx;
         o.needs_static_redraw = false;
 
@@ -809,20 +826,20 @@ struct App {
         if (!o.configured || o.width < 8 || o.height < 8 || !has_cfg)
             return false;
         if (is_animation && ensure_vk(o)) {
-            if (o.vk_out.render(elapsed, cfg.colors, *o.pond)) {
+            if (o.vk_out.render(current_t(), cfg.colors, *o.pond)) {
                 o.needs_static_redraw = false;
                 return true;
             }
             // Retry once on swapchain out-of-date
             o.vk_out.destroy();
-            if (ensure_vk(o) && o.vk_out.render(elapsed, cfg.colors, *o.pond)) {
+            if (ensure_vk(o) && o.vk_out.render(current_t(), cfg.colors, *o.pond)) {
                 o.needs_static_redraw = false;
                 return true;
             }
             o.vk_out.destroy();
         }
         if (o.vk_out.swapchain) {
-            if (o.vk_out.render(elapsed, cfg.colors, *o.pond)) {
+            if (o.vk_out.render(current_t(), cfg.colors, *o.pond)) {
                 o.needs_static_redraw = false;
                 return true;
             }
@@ -841,7 +858,6 @@ struct App {
         if (should_anim != animating) {
             animating = should_anim;
             if (animating) {
-                last_tick = mono_now();
                 for (auto &o : outputs) {
                     if (o->frame_cb) {
                         wl_callback_destroy(o->frame_cb);
@@ -906,7 +922,7 @@ struct App {
         double speed = moving ? cfg.speed : 0.0;
         std::ostringstream st;
         st.precision(12);
-        st << elapsed << ' ' << mono_now() << ' ' << speed << '\n';
+        st << clock_elapsed << ' ' << clock_mono << ' ' << speed << '\n';
         for (int i = 0; i <= Eye; i++) {
             char hex[8];
             std::snprintf(hex, sizeof hex, "%06x", cfg.colors[i]);
@@ -943,7 +959,7 @@ struct App {
             std::vector<uint32_t> rgb(1920 * 1080);
             {
                 Pond tmp_pond(1920, 1080, true);
-                tmp_pond.draw(elapsed, cfg.colors, rgb.data());
+                tmp_pond.draw(current_t(), cfg.colors, rgb.data());
             }
             cairo_surface_t *img = cairo_image_surface_create_for_data(
                 reinterpret_cast<unsigned char *>(rgb.data()), CAIRO_FORMAT_RGB24, 1920, 1080,
@@ -955,6 +971,9 @@ struct App {
 
         std::ostringstream lay;
         lay << "# Managed by Koi Pond\n"
+            << "animations {\n"
+            << "    enabled = false\n"
+            << "}\n"
             << "image {\n"
             << "    path = " << koi_rt << "/still.png\n"
             << "    size = 1080\n"
@@ -968,6 +987,9 @@ struct App {
             lay << "label {\n"
                 << "    text = cmd[update:" << interval << "] exec " << bin_dir << "/koi-lock\n"
                 << "    text_align = left\n"
+                << "    halign = left\n"
+                << "    valign = top\n"
+                << "    position = 0, 1\n"
                 << "    font_family = DejaVu Sans Mono Bold\n"
                 << "    font_size = 9\n"
                 << "    zindex = 1\n"
@@ -994,6 +1016,7 @@ struct App {
         }
         cfg = std::move(next);
         has_cfg = true;
+        sync_clock();
         schedule();
         redraw_all();
         publish_lock();
@@ -1003,6 +1026,7 @@ struct App {
         bool online = is_plugged_in();
         if (online != ac) {
             ac = online;
+            sync_clock();
             schedule();
             publish_lock();
         }
@@ -1371,9 +1395,6 @@ int main(int, char **argv) {
             if (fd == app.anim_tfd) {
                 drain_timerfd(app.anim_tfd);
                 if (app.animating) {
-                    double now = mono_now();
-                    app.elapsed += std::min(0.15, now - app.last_tick) * app.cfg.speed;
-                    app.last_tick = now;
                     bool rendered = false;
                     for (auto &o : app.outputs) {
                         if (app.output_exposed(*o))

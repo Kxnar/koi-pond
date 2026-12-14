@@ -59,7 +59,7 @@ libpond.so: pond.cpp
 	$(CXX) $(CXXFLAGS) -shared $< -o $@ $$(pkg-config --cflags --libs cairo)
 
 koi-lock: lock.cpp pond.cpp
-	$(CXX) $(CXXFLAGS) $< -o $@
+	$(CXX) $(CXXFLAGS) $< -o $@ $$(pkg-config --cflags --libs cairo libpng)
 
 koi-wallpaper: wallpaper.cpp pond.cpp vk_min.h vk_renderer.hpp $(PROTO_HDRS) $(PROTO_OBJS) $(SPV_HDRS)
 	$(CXX) $(CXXFLAGS) -Ibuild wallpaper.cpp $(PROTO_OBJS) -o $@ \

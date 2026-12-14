@@ -1,5 +1,6 @@
 // Hyprlock has its own text renderer. Reuse the pond's grid before rasterization.
-#define KOI_TEXT_ONLY
+#define KOI_EMBEDDED
+#include <png.h>
 #include "pond.cpp"
 #include <cstdio>
 #include <ctime>
@@ -26,21 +27,17 @@ static inline void appendColorSpan(std::string &out, uint32_t rgb) {
 }
 
 static std::string markup(const Pond &pond) {
-    std::string out = "<span line_height=\"12288\">";
-    out.reserve(32000);
+    // Cover the startup image completely, including empty cells behind moving fish.
+    char tag[80];
+    std::snprintf(tag, sizeof tag, "<span line_height=\"12288\" background=\"#%06x\">", pond.pal[Water]);
+    std::string out = tag;
+    out.reserve(48000);
     uint32_t last = ~0u;
     for (int y = 0; y < pond.rows; y++) {
         if (y)
             out += '\n';
         const Cell *row = &pond.grid[y * pond.cols];
-        int n = pond.cols;
-        // Keep one complete row to fix the origin when fish leave the edges.
-        if (y)
-            while (n && !row[n - 1].ch)
-                --n;
-        if (!n)
-            out += ' ';
-        for (int x = 0; x < n; x++) {
+        for (int x = 0; x < pond.cols; x++) {
             Cell cell = row[x];
             if (!cell.ch) {
                 out += ' ';
@@ -69,6 +66,9 @@ static std::string markup(const Pond &pond) {
     }
     if (last != ~0u)
         out += "</span>";
+    // The label is shifted up one pixel to match the wallpaper baseline.
+    out += '\n';
+    out.append(pond.cols, ' ');
     out += "</span>";
     return out;
 }
@@ -99,7 +99,29 @@ static bool allDisplaysAsleep() {
     return connected > 0 && disabled == connected;
 }
 
-int main() {
+// Hyprlock can preload images, but starts label commands only after locking.
+// Render from the shared clock without ever sampling the desktop.
+static bool firstFrame(Pond &pond, double t, const uint32_t *colors, const std::string &dir) {
+    std::vector<uint32_t> pixels(pond.w * pond.h);
+    pond.draw(t, colors, pixels.data());
+    for (auto &pixel : pixels)
+        pixel |= 0xff000000u;
+    png_image image{};
+    image.version = PNG_IMAGE_VERSION;
+    image.width = pond.w;
+    image.height = pond.h;
+    image.format = PNG_FORMAT_BGRA;
+    image.flags = PNG_IMAGE_FLAG_FAST;
+    const std::string tmp = dir + "/first.png.tmp." + std::to_string(getpid());
+    if (png_image_write_to_file(&image, tmp.c_str(), 0, pixels.data(), 0, nullptr) &&
+        rename(tmp.c_str(), (dir + "/still.png").c_str()) == 0)
+        return true;
+    unlink(tmp.c_str());
+    return false;
+}
+
+int main(int argc, char **argv) {
+    const bool preload = argc == 2 && !std::strcmp(argv[1], "--first-frame");
     const char *runtime = getenv("XDG_RUNTIME_DIR");
     if (!runtime)
         return 1;
@@ -122,7 +144,9 @@ int main() {
     fclose(state);
     // Avoid composing a full text layer while all panels are asleep or the
     // still image is in use. The surrounding tag preserves a blank glyph.
-    bool asleep = allDisplaysAsleep();
+    if (preload && speed == 0)
+        return 0; // The daemon already published a complete static frame.
+    bool asleep = !preload && allDisplaysAsleep();
     // Keep the last pose during the image widget's one-second reload window.
     timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
@@ -131,7 +155,10 @@ int main() {
         fputs("<span> </span>", stdout);
         return 0;
     }
-    double t = elapsed + age * speed;
+    // Aim at presentation, not the keypress. Hyprlock 0.9.7 takes a 100 ms
+    // resource poll plus PNG encoding and startup before its first commit.
+    constexpr double startupSeconds = 0.17;
+    double t = elapsed + (age + (preload ? startupSeconds : 0.0)) * speed;
     if (!std::isfinite(t) || t < 0 || t > 1e10)
         return 1;
     Pond pond(1920, 1080, false, false);
@@ -188,6 +215,8 @@ int main() {
             rename(tmp.c_str(), cache_path.c_str());
         }
     }
+    if (preload)
+        return firstFrame(pond, t, colors, rt_dir) ? 0 : 1;
     pond.compose(t, colors, true);
     auto text = markup(pond);
     fwrite(text.data(), 1, text.size(), stdout);

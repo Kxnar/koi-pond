@@ -23,6 +23,8 @@ typedef int32_t VkResult;
 #define VK_SUBPASS_EXTERNAL (~0U)
 
 #define VK_SUCCESS 0
+#define VK_NOT_READY 1
+#define VK_TIMEOUT 2
 #define VK_SUBOPTIMAL_KHR 1000001003
 #define VK_ERROR_OUT_OF_DATE_KHR -1000001004
 
@@ -115,8 +117,9 @@ enum {
 
 enum {
     VK_COLOR_SPACE_SRGB_NONLINEAR_KHR = 0,
-    VK_PRESENT_MODE_FIFO_KHR = 2,
+    VK_PRESENT_MODE_IMMEDIATE_KHR = 0,
     VK_PRESENT_MODE_MAILBOX_KHR = 1,
+    VK_PRESENT_MODE_FIFO_KHR = 2,
     VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR = 1,
     VK_SHARING_MODE_EXCLUSIVE = 0,
 };
@@ -799,6 +802,7 @@ void vkDestroySurfaceKHR(VkInstance, VkSurfaceKHR, const void *);
 VkResult vkGetPhysicalDeviceSurfaceSupportKHR(VkPhysicalDevice, uint32_t, VkSurfaceKHR, VkBool32 *);
 VkResult vkGetPhysicalDeviceSurfaceCapabilitiesKHR(VkPhysicalDevice, VkSurfaceKHR, VkSurfaceCapabilitiesKHR *);
 VkResult vkGetPhysicalDeviceSurfaceFormatsKHR(VkPhysicalDevice, VkSurfaceKHR, uint32_t *, VkSurfaceFormatKHR *);
+VkResult vkGetPhysicalDeviceSurfacePresentModesKHR(VkPhysicalDevice, VkSurfaceKHR, uint32_t *, int32_t *);
 VkResult vkCreateSwapchainKHR(VkDevice, const VkSwapchainCreateInfoKHR *, const void *, VkSwapchainKHR *);
 void vkDestroySwapchainKHR(VkDevice, VkSwapchainKHR, const void *);
 VkResult vkGetSwapchainImagesKHR(VkDevice, VkSwapchainKHR, uint32_t *, VkImage *);
