@@ -995,8 +995,8 @@ struct App {
         cfg = std::move(next);
         has_cfg = true;
         schedule();
-        publish_lock();
         redraw_all();
+        publish_lock();
     }
 
     void update_power() {
@@ -1385,6 +1385,7 @@ int main(int, char **argv) {
             } else if (fd == app.inotify_fd) {
                 alignas(inotify_event) char ibuf[4096];
                 bool trigger = false;
+                bool immediate = false;
                 for (;;) {
                     ssize_t r = read(app.inotify_fd, ibuf, sizeof(ibuf));
                     if (r <= 0)
@@ -1393,15 +1394,24 @@ int main(int, char **argv) {
                         auto *ev = reinterpret_cast<inotify_event *>(ibuf + off);
                         if (ev->len > 0) {
                             std::string fn(ev->name);
-                            if (fn == "current" || fn == "pond.toml" ||
-                                (fn.size() >= 5 && fn.compare(fn.size() - 5, 5, ".toml") == 0))
+                            if (fn == "pond.toml" && (ev->mask & IN_MOVED_TO)) {
                                 trigger = true;
+                                immediate = true;
+                            } else if (fn == "current" || fn == "pond.toml" ||
+                                       (fn.size() >= 5 &&
+                                        fn.compare(fn.size() - 5, 5, ".toml") == 0)) {
+                                trigger = true;
+                            }
                         }
                         off += sizeof(inotify_event) + ev->len;
                     }
                 }
-                if (trigger)
+                if (immediate) {
+                    app.arm_timer_ms(app.reload_tfd, 0, false);
+                    app.reload_config();
+                } else if (trigger) {
                     app.arm_timer_ms(app.reload_tfd, 100, false);
+                }
             } else if (fd == app.reload_tfd) {
                 drain_timerfd(app.reload_tfd);
                 app.reload_config();
