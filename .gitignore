@@ -1,4 +1,6 @@
 __pycache__/
 *.pyc
+/build/
 /libpond.so
 /koi-lock
+/koi-wallpaper

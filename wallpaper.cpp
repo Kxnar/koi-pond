@@ -1,0 +1,1480 @@
+// Native event-driven Wayland wallpaper daemon for Koi Pond.
+// Zero Python/GTK overhead, tight damage tracking, idle SHM buffer release,
+// event-driven power (udev), config/theme (inotify), and Hyprland fullscreen/DPMS IPC.
+
+#define KOI_EMBEDDED
+#include "pond.cpp"
+#include "vk_renderer.hpp"
+
+#include <cairo.h>
+#include <cctype>
+#include <cerrno>
+#include <cmath>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <dirent.h>
+#include <fcntl.h>
+#include <fstream>
+#include <libudev.h>
+#include <malloc.h>
+#include <map>
+#include <memory>
+#include <poll.h>
+#include <set>
+#include <sstream>
+#include <string>
+#include <sys/epoll.h>
+#include <sys/inotify.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/timerfd.h>
+#include <sys/un.h>
+#include <unistd.h>
+#include <vector>
+#include <wayland-client.h>
+
+extern "C" {
+#define namespace namespace_
+#include "wlr-layer-shell-unstable-v1-client-protocol.h"
+#undef namespace
+#include "xdg-output-unstable-v1-client-protocol.h"
+}
+
+namespace {
+
+static volatile sig_atomic_t g_running = 1;
+static void on_signal(int) {
+    g_running = 0;
+}
+
+static double mono_now() {
+    timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec + ts.tv_nsec * 1e-9;
+}
+
+static std::string get_env(const char *name, const std::string &fallback = "") {
+    const char *v = std::getenv(name);
+    return (v && *v) ? std::string(v) : fallback;
+}
+
+static std::string trim(const std::string &s) {
+    size_t a = 0, b = s.size();
+    while (a < b && std::isspace(static_cast<unsigned char>(s[a])))
+        a++;
+    while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1])))
+        b--;
+    return s.substr(a, b - a);
+}
+
+static bool read_file_str(const std::string &path, std::string &out) {
+    std::ifstream f(path, std::ios::in | std::ios::binary);
+    if (!f)
+        return false;
+    std::ostringstream ss;
+    ss << f.rdbuf();
+    out = ss.str();
+    return true;
+}
+
+static bool write_file_atomic(const std::string &path, const void *data, size_t len) {
+    std::string tmp = path + ".tmp." + std::to_string(getpid());
+    int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd < 0)
+        return false;
+    const uint8_t *p = static_cast<const uint8_t *>(data);
+    size_t left = len;
+    while (left > 0) {
+        ssize_t n = write(fd, p, left);
+        if (n < 0) {
+            if (errno == EINTR)
+                continue;
+            close(fd);
+            unlink(tmp.c_str());
+            return false;
+        }
+        p += n;
+        left -= size_t(n);
+    }
+    close(fd);
+    if (rename(tmp.c_str(), path.c_str()) != 0) {
+        unlink(tmp.c_str());
+        return false;
+    }
+    return true;
+}
+
+// --- Minimal TOML parser for pond.toml & desktop-theme palettes ---
+struct TomlDoc {
+    std::map<std::string, std::map<std::string, std::string>> tables; // "" is root
+};
+
+static std::string strip_toml_comment(const std::string &line) {
+    bool in_dq = false, in_sq = false;
+    for (size_t i = 0; i < line.size(); i++) {
+        char c = line[i];
+        if (c == '"' && !in_sq && (i == 0 || line[i - 1] != '\\'))
+            in_dq = !in_dq;
+        else if (c == '\'' && !in_dq)
+            in_sq = !in_sq;
+        else if (c == '#' && !in_dq && !in_sq)
+            return line.substr(0, i);
+    }
+    return line;
+}
+
+static bool parse_toml(const std::string &text, TomlDoc &doc) {
+    doc.tables.clear();
+    std::string section;
+    std::istringstream iss(text);
+    std::string line;
+    while (std::getline(iss, line)) {
+        std::string s = trim(strip_toml_comment(line));
+        if (s.empty())
+            continue;
+        if (s.front() == '[' && s.back() == ']') {
+            section = trim(s.substr(1, s.size() - 2));
+            doc.tables[section];
+            continue;
+        }
+        size_t eq = s.find('=');
+        if (eq == std::string::npos)
+            return false;
+        std::string key = trim(s.substr(0, eq));
+        std::string val = trim(s.substr(eq + 1));
+        if (key.empty() || val.empty())
+            return false;
+        doc.tables[section][key] = val;
+    }
+    return true;
+}
+
+static bool unquote_toml_str(const std::string &raw, std::string &out) {
+    if (raw.size() >= 2 && ((raw.front() == '"' && raw.back() == '"') ||
+                            (raw.front() == '\'' && raw.back() == '\''))) {
+        out = raw.substr(1, raw.size() - 2);
+        return true;
+    }
+    return false;
+}
+
+static const char *kRoles[Eye + 1] = {
+    "water", "wave",   "glint",  "pad_dark", "pad",   "rim",   "vein",  "violet", "pearl",
+    "pollen", "ivory", "scarlet", "copper",  "gold",  "honey", "fin",   "silk",   "eye"};
+
+struct Config {
+    bool animate = true;
+    double fps = 30.0;
+    double speed = 1.0;
+    std::string palette = "desktop";
+    std::string theme;
+    uint32_t colors[Eye + 1]{};
+};
+
+static bool parse_hex6(const std::string &s, uint32_t &out) {
+    if (s.size() != 7 || s[0] != '#')
+        return false;
+    uint32_t v = 0;
+    for (int i = 1; i < 7; i++) {
+        char c = s[i];
+        int d = -1;
+        if (c >= '0' && c <= '9')
+            d = c - '0';
+        else if (c >= 'a' && c <= 'f')
+            d = 10 + (c - 'a');
+        else if (c >= 'A' && c <= 'F')
+            d = 10 + (c - 'A');
+        else
+            return false;
+        v = (v << 4) | uint32_t(d);
+    }
+    out = v;
+    return true;
+}
+
+static bool load_config(const std::string &settings_path, const std::string &themes_dir,
+                        Config &out, std::string &err) {
+    std::string raw_settings, raw_theme, raw_palette;
+    if (!read_file_str(settings_path, raw_settings)) {
+        err = "Cannot read " + settings_path;
+        return false;
+    }
+    if (!read_file_str(themes_dir + "/current", raw_theme)) {
+        err = "Cannot read " + themes_dir + "/current";
+        return false;
+    }
+    std::string theme = trim(raw_theme);
+    if (!read_file_str(themes_dir + "/palettes/" + theme + ".toml", raw_palette)) {
+        err = "Cannot read palette for theme " + theme;
+        return false;
+    }
+    TomlDoc cfg_doc, pal_doc;
+    if (!parse_toml(raw_settings, cfg_doc)) {
+        err = "Malformed pond.toml";
+        return false;
+    }
+    if (!parse_toml(raw_palette, pal_doc)) {
+        err = "Malformed desktop palette";
+        return false;
+    }
+    auto &root = cfg_doc.tables[""];
+    Config c;
+    c.theme = theme;
+    if (root["animate"] == "true")
+        c.animate = true;
+    else if (root["animate"] == "false")
+        c.animate = false;
+    else {
+        err = "Invalid animate";
+        return false;
+    }
+    try {
+        c.fps = std::stod(root["fps"]);
+        c.speed = std::stod(root["speed"]);
+    } catch (...) {
+        err = "Invalid fps or speed";
+        return false;
+    }
+    if (!(c.fps >= 1.0 && c.fps <= 60.0) || !(c.speed >= 0.05 && c.speed <= 5.0)) {
+        err = "Out-of-range fps or speed";
+        return false;
+    }
+    if (!unquote_toml_str(root["palette"], c.palette)) {
+        err = "Invalid palette";
+        return false;
+    }
+    std::string preset = c.palette;
+    if (preset == "auto")
+        preset = (theme == "caelus") ? "reference" : "desktop";
+    if (preset != "reference" && preset != "desktop") {
+        err = "Expected auto, reference or desktop";
+        return false;
+    }
+
+    // Parse desktop colors map
+    std::map<std::string, std::string> desktop;
+    for (const auto &kv : pal_doc.tables["colors"]) {
+        std::string v;
+        if (unquote_toml_str(kv.second, v))
+            desktop[kv.first] = v;
+    }
+    const auto &overrides = cfg_doc.tables["overrides"];
+    const auto &preset_tbl = cfg_doc.tables[preset];
+
+    uint32_t water_rgb = 0;
+    for (int i = 0; i <= Eye; i++) {
+        const char *role = kRoles[i];
+        std::string raw_spec;
+        auto it_ov = overrides.find(role);
+        if (it_ov != overrides.end())
+            raw_spec = it_ov->second;
+        else {
+            auto it_p = preset_tbl.find(role);
+            if (it_p == preset_tbl.end()) {
+                err = std::string("Missing role ") + role;
+                return false;
+            }
+            raw_spec = it_p->second;
+        }
+        std::string spec;
+        if (!unquote_toml_str(raw_spec, spec)) {
+            err = std::string("Invalid string for ") + role;
+            return false;
+        }
+        std::istringstream ss(spec);
+        std::string name, amt_str, extra;
+        if (!(ss >> name) || (ss >> amt_str && (ss >> extra))) {
+            err = std::string("Invalid spec for ") + role;
+            return false;
+        }
+        double weight = 1.0;
+        if (!amt_str.empty()) {
+            try {
+                weight = std::stod(amt_str);
+            } catch (...) {
+                err = std::string("Invalid intensity for ") + role;
+                return false;
+            }
+            if (!(weight >= 0.0 && weight <= 1.0)) {
+                err = std::string("Out-of-range intensity for ") + role;
+                return false;
+            }
+        }
+        std::string hex_val = desktop.count(name) ? desktop[name] : name;
+        uint32_t target = 0;
+        if (!parse_hex6(hex_val, target)) {
+            err = std::string("Invalid colour for ") + role + ": " + hex_val;
+            return false;
+        }
+        uint32_t base = (i == 0) ? 0u : water_rgb;
+        uint32_t blended = 0;
+        for (int shift : {0, 8, 16}) {
+            int bg = int((base >> shift) & 255);
+            int fg = int((target >> shift) & 255);
+            int v = int(std::lround(bg + (fg - bg) * weight));
+            blended |= uint32_t(std::clamp(v, 0, 255)) << shift;
+        }
+        c.colors[i] = blended;
+        if (i == 0)
+            water_rgb = blended;
+    }
+    out = std::move(c);
+    return true;
+}
+
+// --- Power supply check ---
+static bool is_plugged_in() {
+    std::string dir_path = get_env("KOI_POWER_SUPPLY_DIR", "/sys/class/power_supply");
+    DIR *d = opendir(dir_path.c_str());
+    if (!d)
+        return false;
+    bool online = false;
+    while (dirent *ent = readdir(d)) {
+        if (ent->d_name[0] == '.')
+            continue;
+        std::string base = dir_path + "/" + ent->d_name;
+        std::string type_s, on_s;
+        if (read_file_str(base + "/type", type_s) && read_file_str(base + "/online", on_s)) {
+            if (trim(type_s) == "Mains" && trim(on_s) == "1") {
+                online = true;
+                break;
+            }
+        }
+    }
+    closedir(d);
+    return online;
+}
+
+// --- Minimal JSON parser for Hyprland IPC (j/monitors;j/clients) ---
+struct Json {
+    enum Type { Null, Bool, Num, Str, Arr, Obj } type = Null;
+    bool b = false;
+    double n = 0;
+    std::string s;
+    std::vector<Json> arr;
+    std::map<std::string, Json> obj;
+
+    const Json *get(const std::string &k) const {
+        if (type != Obj)
+            return nullptr;
+        auto it = obj.find(k);
+        return it == obj.end() ? nullptr : &it->second;
+    }
+    std::string str(const std::string &k, const std::string &def = "") const {
+        const Json *v = get(k);
+        return (v && v->type == Str) ? v->s : def;
+    }
+    int integer(const std::string &k, int def = 0) const {
+        const Json *v = get(k);
+        return (v && v->type == Num) ? int(std::lround(v->n)) : def;
+    }
+    bool boolean(const std::string &k, bool def = false) const {
+        const Json *v = get(k);
+        return (v && v->type == Bool) ? v->b : def;
+    }
+};
+
+struct JsonParser {
+    const char *p;
+    const char *end;
+    void ws() {
+        while (p < end && std::isspace(static_cast<unsigned char>(*p)))
+            p++;
+    }
+    bool parse_str(std::string &out) {
+        if (p >= end || *p != '"')
+            return false;
+        p++;
+        out.clear();
+        while (p < end) {
+            char c = *p++;
+            if (c == '"')
+                return true;
+            if (c == '\\' && p < end) {
+                char e = *p++;
+                if (e == 'n')
+                    out += '\n';
+                else if (e == 't')
+                    out += '\t';
+                else if (e == 'r')
+                    out += '\r';
+                else if (e == 'u' && p + 4 <= end) {
+                    p += 4;
+                    out += '?';
+                } else
+                    out += e;
+            } else {
+                out += c;
+            }
+        }
+        return false;
+    }
+    bool parse(Json &v) {
+        ws();
+        if (p >= end)
+            return false;
+        char c = *p;
+        if (c == '"') {
+            v.type = Json::Str;
+            return parse_str(v.s);
+        }
+        if (c == '{') {
+            v.type = Json::Obj;
+            p++;
+            ws();
+            if (p < end && *p == '}') {
+                p++;
+                return true;
+            }
+            while (p < end) {
+                ws();
+                std::string k;
+                if (!parse_str(k))
+                    return false;
+                ws();
+                if (p >= end || *p != ':')
+                    return false;
+                p++;
+                Json child;
+                if (!parse(child))
+                    return false;
+                v.obj[std::move(k)] = std::move(child);
+                ws();
+                if (p < end && *p == ',') {
+                    p++;
+                    continue;
+                }
+                if (p < end && *p == '}') {
+                    p++;
+                    return true;
+                }
+                return false;
+            }
+            return false;
+        }
+        if (c == '[') {
+            v.type = Json::Arr;
+            p++;
+            ws();
+            if (p < end && *p == ']') {
+                p++;
+                return true;
+            }
+            while (p < end) {
+                Json child;
+                if (!parse(child))
+                    return false;
+                v.arr.push_back(std::move(child));
+                ws();
+                if (p < end && *p == ',') {
+                    p++;
+                    continue;
+                }
+                if (p < end && *p == ']') {
+                    p++;
+                    return true;
+                }
+                return false;
+            }
+            return false;
+        }
+        if (c == 't' && end - p >= 4 && std::memcmp(p, "true", 4) == 0) {
+            v.type = Json::Bool;
+            v.b = true;
+            p += 4;
+            return true;
+        }
+        if (c == 'f' && end - p >= 5 && std::memcmp(p, "false", 5) == 0) {
+            v.type = Json::Bool;
+            v.b = false;
+            p += 5;
+            return true;
+        }
+        if (c == 'n' && end - p >= 4 && std::memcmp(p, "null", 4) == 0) {
+            v.type = Json::Null;
+            p += 4;
+            return true;
+        }
+        char *next = nullptr;
+        v.n = std::strtod(p, &next);
+        if (next == p)
+            return false;
+        v.type = Json::Num;
+        p = next;
+        return true;
+    }
+};
+
+static bool parse_json(const std::string &s, Json &out) {
+    JsonParser jp{s.data(), s.data() + s.size()};
+    return jp.parse(out);
+}
+
+// --- SHM buffer ---
+struct ShmBuffer {
+    wl_buffer *buffer = nullptr;
+    uint32_t *pixels = nullptr;
+    size_t size = 0;
+    int width = 0;
+    int height = 0;
+    bool busy = false;
+    std::vector<Cell> prev_grid;
+    uint32_t prev_water = ~0u;
+
+    void destroy() {
+        if (buffer) {
+            wl_buffer_destroy(buffer);
+            buffer = nullptr;
+        }
+        if (pixels && pixels != MAP_FAILED) {
+            munmap(pixels, size);
+            pixels = nullptr;
+        }
+        size = 0;
+        width = height = 0;
+        busy = false;
+        prev_grid.clear();
+        prev_grid.shrink_to_fit();
+        prev_water = ~0u;
+    }
+    ~ShmBuffer() { destroy(); }
+};
+
+static void shm_buf_release(void *data, wl_buffer *) {
+    auto *buf = static_cast<ShmBuffer *>(data);
+    buf->busy = false;
+}
+static const wl_buffer_listener kBufListener = {shm_buf_release};
+
+static bool create_shm_buffer(wl_shm *shm, ShmBuffer &buf, int w, int h) {
+    buf.destroy();
+    size_t stride = size_t(w) * 4;
+    size_t sz = stride * size_t(h);
+    int fd = memfd_create("koi-pond", MFD_CLOEXEC);
+    if (fd < 0)
+        return false;
+    if (ftruncate(fd, off_t(sz)) != 0) {
+        close(fd);
+        return false;
+    }
+    void *mem = mmap(nullptr, sz, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (mem == MAP_FAILED) {
+        close(fd);
+        return false;
+    }
+    wl_shm_pool *pool = wl_shm_create_pool(shm, fd, int(sz));
+    close(fd);
+    if (!pool) {
+        munmap(mem, sz);
+        return false;
+    }
+    wl_buffer *wbuf = wl_shm_pool_create_buffer(pool, 0, w, h, int(stride), WL_SHM_FORMAT_XRGB8888);
+    wl_shm_pool_destroy(pool);
+    if (!wbuf) {
+        munmap(mem, sz);
+        return false;
+    }
+    buf.buffer = wbuf;
+    buf.pixels = static_cast<uint32_t *>(mem);
+    buf.size = sz;
+    buf.width = w;
+    buf.height = h;
+    buf.busy = false;
+    buf.prev_grid.clear();
+    buf.prev_water = ~0u;
+    wl_buffer_add_listener(wbuf, &kBufListener, &buf);
+    return true;
+}
+
+struct App;
+
+struct Output {
+    App *app = nullptr;
+    uint32_t registry_name = 0;
+    wl_output *wl_out = nullptr;
+    zxdg_output_v1 *xdg_out = nullptr;
+    wl_surface *surface = nullptr;
+    zwlr_layer_surface_v1 *layer = nullptr;
+    wl_callback *frame_cb = nullptr;
+
+    std::string name;
+    int logical_x = 0, logical_y = 0;
+    int width = 0, height = 0;
+    bool configured = false;
+    bool frame_pending = false;
+    bool needs_static_redraw = true;
+    int last_slot = -1;
+
+    ShmBuffer slots[2];
+    vkpond::VkOutput vk_out;
+    std::unique_ptr<Pond> pond;
+    std::vector<DamageRect> damage;
+
+    void release_idle_buffers() {
+        bool freed = false;
+        for (auto &s : slots) {
+            if (s.buffer && !s.busy) {
+                s.destroy();
+                freed = true;
+            }
+        }
+        if (!slots[0].buffer && !slots[1].buffer) {
+            last_slot = -1;
+            if (pond)
+                pond->releaseScratch();
+        }
+        if (freed)
+            malloc_trim(0);
+    }
+
+    ~Output() {
+        vk_out.destroy();
+        if (frame_cb)
+            wl_callback_destroy(frame_cb);
+        if (layer)
+            zwlr_layer_surface_v1_destroy(layer);
+        if (surface)
+            wl_surface_destroy(surface);
+        if (xdg_out)
+            zxdg_output_v1_destroy(xdg_out);
+        if (wl_out)
+            wl_output_destroy(wl_out);
+    }
+};
+
+struct App {
+    std::string config_home;
+    std::string settings_path;
+    std::string themes_dir;
+    std::string runtime_dir;
+    std::string hypr_dir;
+    std::string bin_dir;
+
+    wl_display *display = nullptr;
+    wl_registry *registry = nullptr;
+    wl_compositor *compositor = nullptr;
+    wl_shm *shm = nullptr;
+    zwlr_layer_shell_v1 *layer_shell = nullptr;
+    zxdg_output_manager_v1 *xdg_out_mgr = nullptr;
+
+    std::vector<std::unique_ptr<Output>> outputs;
+    vkpond::VkContext vk_ctx;
+    bool vk_ready = false;
+    bool vk_disabled = false;
+
+    Config cfg;
+    bool has_cfg = false;
+    bool ac = false;
+    double elapsed = 0.0;
+    double last_tick = 0.0;
+    bool animating = false;
+
+    // Hyprland covered / DPMS-off outputs
+    std::set<std::pair<int, int>> covered_coords;
+    std::set<std::string> covered_names;
+
+    // Event loop fds
+    int epfd = -1;
+    int anim_tfd = -1;
+    int reload_tfd = -1;
+    int hypr_tfd = -1;
+    int hypr_reconn_tfd = -1;
+    int inotify_fd = -1;
+    int hypr_sock2 = -1;
+    udev *udev_ctx = nullptr;
+    udev_monitor *udev_mon = nullptr;
+    int udev_fd = -1;
+
+    bool output_exposed(const Output &o) const {
+        if (!o.name.empty() && covered_names.count(o.name))
+            return false;
+        if (covered_coords.count({o.logical_x, o.logical_y}))
+            return false;
+        return true;
+    }
+
+    void arm_timer_ms(int tfd, int ms, bool periodic) {
+        itimerspec its{};
+        if (ms > 0) {
+            its.it_value.tv_sec = ms / 1000;
+            its.it_value.tv_nsec = (ms % 1000) * 1000000L;
+            if (periodic)
+                its.it_interval = its.it_value;
+        }
+        timerfd_settime(tfd, 0, &its, nullptr);
+    }
+
+    void arm_anim_timer() {
+        itimerspec its{};
+        if (animating) {
+            long ns = std::lround(1e9 / cfg.fps);
+            its.it_value.tv_sec = ns / 1000000000L;
+            its.it_value.tv_nsec = ns % 1000000000L;
+            its.it_interval = its.it_value;
+        }
+        timerfd_settime(anim_tfd, 0, &its, nullptr);
+    }
+
+    bool ensure_vk(Output &o) {
+        if (vk_disabled)
+            return false;
+        if (!vk_ready) {
+            vk_ready = vk_ctx.init();
+            if (!vk_ready) {
+                vk_disabled = true;
+                return false;
+            }
+        }
+        if (!o.pond || o.pond->w != o.width || o.pond->h != o.height)
+            o.pond = std::make_unique<Pond>(o.width, o.height, true);
+        if (o.vk_out.swapchain && o.vk_out.width == o.width && o.vk_out.height == o.height)
+            return true;
+        // Free CPU SHM slots before attaching Vulkan swapchain
+        for (auto &s : o.slots)
+            s.destroy();
+        o.last_slot = -1;
+        if (!o.vk_out.init(&vk_ctx, display, o.surface, o.width, o.height, *o.pond)) {
+            vk_disabled = true;
+            return false;
+        }
+        o.pond->releaseScratch();
+        malloc_trim(0);
+        return true;
+    }
+
+    bool render_output_shm(Output &o, bool is_animation) {
+        if (!o.configured || o.width < 8 || o.height < 8 || !has_cfg)
+            return false;
+        if (is_animation && o.frame_pending)
+            return false;
+
+        int slot_idx = -1;
+        if (!o.slots[0].busy)
+            slot_idx = 0;
+        else if (!o.slots[1].busy)
+            slot_idx = 1;
+        else
+            return false; // Both busy; drop frame cleanly
+
+        ShmBuffer &buf = o.slots[slot_idx];
+        bool newly_created = false;
+        if (!buf.buffer || buf.width != o.width || buf.height != o.height) {
+            if (!create_shm_buffer(shm, buf, o.width, o.height))
+                return false;
+            newly_created = true;
+        }
+        if (!o.pond || o.pond->w != o.width || o.pond->h != o.height)
+            o.pond = std::make_unique<Pond>(o.width, o.height, true);
+
+        bool force_full = newly_created || buf.prev_grid.empty();
+        o.pond->drawDamageWithState(elapsed, cfg.colors, buf.pixels, buf.prev_grid, buf.prev_water,
+                                    &o.damage, force_full);
+        o.last_slot = slot_idx;
+        o.needs_static_redraw = false;
+
+        if (is_animation) {
+            if (o.frame_cb)
+                wl_callback_destroy(o.frame_cb);
+            o.frame_cb = wl_surface_frame(o.surface);
+            o.frame_pending = true;
+            static const wl_callback_listener kFrameCb = {
+                [](void *data, wl_callback *cb, uint32_t) {
+                    auto *out = static_cast<Output *>(data);
+                    if (out->frame_cb == cb) {
+                        wl_callback_destroy(cb);
+                        out->frame_cb = nullptr;
+                    }
+                    out->frame_pending = false;
+                }};
+            wl_callback_add_listener(o.frame_cb, &kFrameCb, &o);
+        }
+
+        buf.busy = true;
+        wl_surface_attach(o.surface, buf.buffer, 0, 0);
+        if (force_full || o.damage.empty()) {
+            wl_surface_damage_buffer(o.surface, 0, 0, o.width, o.height);
+        } else {
+            for (const auto &r : o.damage)
+                wl_surface_damage_buffer(o.surface, r.x, r.y, r.w, r.h);
+        }
+        wl_surface_commit(o.surface);
+        return true;
+    }
+
+    bool render_output(Output &o, bool is_animation) {
+        if (!o.configured || o.width < 8 || o.height < 8 || !has_cfg)
+            return false;
+        if (is_animation && ensure_vk(o)) {
+            if (o.vk_out.render(elapsed, cfg.colors, *o.pond)) {
+                o.needs_static_redraw = false;
+                return true;
+            }
+            // Retry once on swapchain out-of-date
+            o.vk_out.destroy();
+            if (ensure_vk(o) && o.vk_out.render(elapsed, cfg.colors, *o.pond)) {
+                o.needs_static_redraw = false;
+                return true;
+            }
+            o.vk_out.destroy();
+        }
+        if (o.vk_out.swapchain) {
+            if (o.vk_out.render(elapsed, cfg.colors, *o.pond)) {
+                o.needs_static_redraw = false;
+                return true;
+            }
+            o.vk_out.destroy();
+        }
+        return render_output_shm(o, is_animation);
+    }
+
+    void schedule() {
+        bool any_exposed = false;
+        for (auto &o : outputs) {
+            if (output_exposed(*o))
+                any_exposed = true;
+        }
+        bool should_anim = has_cfg && ac && cfg.animate && any_exposed && !outputs.empty();
+        if (should_anim != animating) {
+            animating = should_anim;
+            if (animating) {
+                last_tick = mono_now();
+                for (auto &o : outputs) {
+                    if (o->frame_cb) {
+                        wl_callback_destroy(o->frame_cb);
+                        o->frame_cb = nullptr;
+                    }
+                    o->frame_pending = false;
+                }
+            }
+            arm_anim_timer();
+        } else if (animating) {
+            arm_anim_timer();
+        }
+
+        // Release idle Vulkan swapchains -> commit 1 static SHM frame -> release SHM on wl_buffer.release
+        bool any_vk_left = false;
+        for (auto &o : outputs) {
+            if (!animating || !output_exposed(*o)) {
+                if (o->vk_out.swapchain) {
+                    o->vk_out.destroy();
+                    render_output_shm(*o, false);
+                    if (display)
+                        wl_display_flush(display);
+                }
+                o->release_idle_buffers();
+            } else if (o->vk_out.swapchain) {
+                any_vk_left = true;
+            }
+        }
+        if (!animating && !any_vk_left && vk_ready) {
+            vk_ctx.destroy();
+            vk_ready = false;
+            malloc_trim(0);
+        }
+
+        if (has_cfg) {
+            const char *state = animating ? "swimming" : (any_exposed ? "still" : "fullscreen");
+            std::printf("%s %s %s %s\n", cfg.theme.c_str(), cfg.palette.c_str(),
+                        ac ? "AC" : "battery", state);
+            std::fflush(stdout);
+        }
+    }
+
+    void redraw_all() {
+        for (auto &o : outputs) {
+            if (o->configured)
+                render_output(*o, false);
+            else
+                o->needs_static_redraw = true;
+        }
+        if (display)
+            wl_display_flush(display);
+    }
+
+    void publish_lock() {
+        if (!has_cfg || runtime_dir.empty())
+            return;
+        std::string koi_rt = runtime_dir + "/koi-pond";
+        mkdir(koi_rt.c_str(), 0700);
+        chmod(koi_rt.c_str(), 0700);
+
+        bool moving = ac && cfg.animate;
+        double speed = moving ? cfg.speed : 0.0;
+        std::ostringstream st;
+        st.precision(12);
+        st << elapsed << ' ' << mono_now() << ' ' << speed << '\n';
+        for (int i = 0; i <= Eye; i++) {
+            char hex[8];
+            std::snprintf(hex, sizeof hex, "%06x", cfg.colors[i]);
+            if (i)
+                st << ' ';
+            st << hex;
+        }
+        std::string st_s = st.str();
+        write_file_atomic(koi_rt + "/lock.state", st_s.data(), st_s.size());
+
+        // Write still.png (and lilies.png when moving)
+        auto write_png_atomic = [](cairo_surface_t *surf, const std::string &path) {
+            std::string tmp = path + ".tmp." + std::to_string(getpid());
+            if (cairo_surface_write_to_png(surf, tmp.c_str()) == CAIRO_STATUS_SUCCESS) {
+                if (rename(tmp.c_str(), path.c_str()) != 0)
+                    unlink(tmp.c_str());
+            } else {
+                unlink(tmp.c_str());
+            }
+        };
+
+        if (moving) {
+            // 16x9 solid water background for still.png
+            cairo_surface_t *bg = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 16, 9);
+            cairo_t *cr = cairo_create(bg);
+            uint32_t w_rgb = cfg.colors[Water];
+            cairo_set_source_rgb(cr, ((w_rgb >> 16) & 255) / 255.0, ((w_rgb >> 8) & 255) / 255.0,
+                                 (w_rgb & 255) / 255.0);
+            cairo_paint(cr);
+            cairo_destroy(cr);
+            write_png_atomic(bg, koi_rt + "/still.png");
+            cairo_surface_destroy(bg);
+        } else {
+            std::vector<uint32_t> rgb(1920 * 1080);
+            {
+                Pond tmp_pond(1920, 1080, true);
+                tmp_pond.draw(elapsed, cfg.colors, rgb.data());
+            }
+            cairo_surface_t *img = cairo_image_surface_create_for_data(
+                reinterpret_cast<unsigned char *>(rgb.data()), CAIRO_FORMAT_RGB24, 1920, 1080,
+                1920 * 4);
+            write_png_atomic(img, koi_rt + "/still.png");
+            cairo_surface_destroy(img);
+        }
+        malloc_trim(0);
+
+        std::ostringstream lay;
+        lay << "# Managed by Koi Pond\n"
+            << "image {\n"
+            << "    path = " << koi_rt << "/still.png\n"
+            << "    size = 1080\n"
+            << "    rounding = 0\n"
+            << "    border_size = 0\n"
+            << "    reload_time = " << (moving ? 1 : -1) << "\n"
+            << "    zindex = 0\n"
+            << "}\n";
+        if (moving) {
+            int interval = std::max(66, int(std::lround(1000.0 / cfg.fps)));
+            lay << "label {\n"
+                << "    text = cmd[update:" << interval << "] exec " << bin_dir << "/koi-lock\n"
+                << "    text_align = left\n"
+                << "    font_family = DejaVu Sans Mono Bold\n"
+                << "    font_size = 9\n"
+                << "    zindex = 1\n"
+                << "}\n";
+        }
+        std::string layout = lay.str();
+        std::string conf_path = config_home + "/koi-pond/hyprlock.conf";
+        std::string existing;
+        if (!read_file_str(conf_path, existing) || existing != layout)
+            write_file_atomic(conf_path, layout.data(), layout.size());
+    }
+
+    void reload_config() {
+        Config next;
+        std::string err;
+        if (!load_config(settings_path, themes_dir, next, err)) {
+            if (!has_cfg) {
+                std::fprintf(stderr, "Config error: %s\n", err.c_str());
+                std::exit(1);
+            }
+            std::printf("Keeping last valid palette. %s\n", err.c_str());
+            std::fflush(stdout);
+            return;
+        }
+        cfg = std::move(next);
+        has_cfg = true;
+        schedule();
+        publish_lock();
+        redraw_all();
+    }
+
+    void update_power() {
+        bool online = is_plugged_in();
+        if (online != ac) {
+            ac = online;
+            schedule();
+            publish_lock();
+        }
+    }
+
+    // --- Hyprland IPC ---
+    void connect_hypr() {
+        if (hypr_dir.empty())
+            return;
+        if (hypr_sock2 >= 0) {
+            epoll_ctl(epfd, EPOLL_CTL_DEL, hypr_sock2, nullptr);
+            close(hypr_sock2);
+            hypr_sock2 = -1;
+        }
+        int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+        if (fd < 0)
+            return;
+        sockaddr_un addr{};
+        addr.sun_family = AF_UNIX;
+        std::string path = hypr_dir + "/.socket2.sock";
+        if (path.size() >= sizeof(addr.sun_path)) {
+            close(fd);
+            return;
+        }
+        std::strcpy(addr.sun_path, path.c_str());
+        if (connect(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) < 0 &&
+            errno != EINPROGRESS) {
+            close(fd);
+            arm_timer_ms(hypr_reconn_tfd, 2000, false);
+            return;
+        }
+        hypr_sock2 = fd;
+        epoll_event ev{};
+        ev.events = EPOLLIN | EPOLLHUP | EPOLLERR;
+        ev.data.fd = hypr_sock2;
+        epoll_ctl(epfd, EPOLL_CTL_ADD, hypr_sock2, &ev);
+        arm_timer_ms(hypr_tfd, 50, false);
+    }
+
+    void refresh_hypr_state() {
+        if (hypr_dir.empty())
+            return;
+        int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        if (fd < 0)
+            return;
+        timeval tv{0, 300000};
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+        sockaddr_un addr{};
+        addr.sun_family = AF_UNIX;
+        std::string path = hypr_dir + "/.socket.sock";
+        if (path.size() >= sizeof(addr.sun_path)) {
+            close(fd);
+            return;
+        }
+        std::strcpy(addr.sun_path, path.c_str());
+        if (connect(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) != 0) {
+            close(fd);
+            arm_timer_ms(hypr_tfd, 2000, false);
+            return;
+        }
+        const char cmd[] = "[[BATCH]]j/monitors;j/clients";
+        if (send(fd, cmd, sizeof(cmd) - 1, 0) < 0) {
+            close(fd);
+            return;
+        }
+        std::string data;
+        char buf[16384];
+        for (;;) {
+            ssize_t n = recv(fd, buf, sizeof(buf), 0);
+            if (n <= 0)
+                break;
+            data.append(buf, size_t(n));
+        }
+        close(fd);
+        size_t sep = data.find("\n\n\n");
+        if (sep == std::string::npos)
+            return;
+        Json mons, clients;
+        if (!parse_json(data.substr(0, sep), mons) || !parse_json(data.substr(sep + 3), clients))
+            return;
+        if (mons.type != Json::Arr || clients.type != Json::Arr)
+            return;
+
+        std::set<std::string> fs_spaces;
+        for (const auto &c : clients.arr) {
+            if (c.boolean("mapped") && !c.boolean("hidden") && c.integer("fullscreen") == 2) {
+                if (const Json *ws = c.get("workspace"))
+                    fs_spaces.insert(ws->str("name"));
+            }
+        }
+        std::set<std::pair<int, int>> next_coords;
+        std::set<std::string> next_names;
+        for (const auto &m : mons.arr) {
+            bool covered = false;
+            if (!m.boolean("dpmsStatus", true) || m.boolean("disabled", false))
+                covered = true;
+            if (const Json *aw = m.get("activeWorkspace"))
+                if (fs_spaces.count(aw->str("name")))
+                    covered = true;
+            if (const Json *sw = m.get("specialWorkspace"))
+                if (!sw->str("name").empty() && fs_spaces.count(sw->str("name")))
+                    covered = true;
+            if (covered) {
+                next_coords.insert({m.integer("x"), m.integer("y")});
+                std::string mname = m.str("name");
+                if (!mname.empty())
+                    next_names.insert(mname);
+            }
+        }
+        if (next_coords != covered_coords || next_names != covered_names) {
+            covered_coords = std::move(next_coords);
+            covered_names = std::move(next_names);
+            schedule();
+        }
+    }
+
+    void setup_output_surface(Output &o) {
+        if (!compositor || !layer_shell || o.surface)
+            return;
+        o.surface = wl_compositor_create_surface(compositor);
+        wl_region *empty = wl_compositor_create_region(compositor);
+        wl_surface_set_input_region(o.surface, empty);
+        wl_region_destroy(empty);
+
+        o.layer = zwlr_layer_shell_v1_get_layer_surface(
+            layer_shell, o.surface, o.wl_out, ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND, "koi-pond");
+        zwlr_layer_surface_v1_set_anchor(o.layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP |
+                                                      ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
+                                                      ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
+                                                      ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+        zwlr_layer_surface_v1_set_exclusive_zone(o.layer, -1);
+        zwlr_layer_surface_v1_set_keyboard_interactivity(
+            o.layer, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+
+        static const zwlr_layer_surface_v1_listener kLayerListener = {
+            [](void *data, zwlr_layer_surface_v1 *ls, uint32_t serial, uint32_t w, uint32_t h) {
+                auto *out = static_cast<Output *>(data);
+                zwlr_layer_surface_v1_ack_configure(ls, serial);
+                bool size_changed = (out->width != int(w) || out->height != int(h));
+                out->width = int(w);
+                out->height = int(h);
+                out->configured = true;
+                if (out->app->compositor && w > 0 && h > 0) {
+                    wl_region *op = wl_compositor_create_region(out->app->compositor);
+                    wl_region_add(op, 0, 0, int(w), int(h));
+                    wl_surface_set_opaque_region(out->surface, op);
+                    wl_region_destroy(op);
+                }
+                if (size_changed || out->needs_static_redraw) {
+                    out->app->render_output(*out, false);
+                    wl_display_flush(out->app->display);
+                }
+                out->app->schedule();
+            },
+            [](void *data, zwlr_layer_surface_v1 *) {
+                auto *out = static_cast<Output *>(data);
+                out->configured = false;
+            }};
+        zwlr_layer_surface_v1_add_listener(o.layer, &kLayerListener, &o);
+        wl_surface_commit(o.surface);
+    }
+
+    void setup_xdg_output(Output &o) {
+        if (!xdg_out_mgr || !o.wl_out || o.xdg_out)
+            return;
+        o.xdg_out = zxdg_output_manager_v1_get_xdg_output(xdg_out_mgr, o.wl_out);
+        static const zxdg_output_v1_listener kXdgOutListener = {
+            [](void *data, zxdg_output_v1 *, int32_t x, int32_t y) {
+                auto *out = static_cast<Output *>(data);
+                out->logical_x = x;
+                out->logical_y = y;
+            },
+            [](void *, zxdg_output_v1 *, int32_t, int32_t) {},
+            [](void *data, zxdg_output_v1 *) {
+                auto *out = static_cast<Output *>(data);
+                out->app->schedule();
+            },
+            [](void *data, zxdg_output_v1 *, const char *name) {
+                auto *out = static_cast<Output *>(data);
+                out->name = name ? name : "";
+            },
+            [](void *, zxdg_output_v1 *, const char *) {}};
+        zxdg_output_v1_add_listener(o.xdg_out, &kXdgOutListener, &o);
+    }
+};
+
+static const wl_registry_listener kRegistryListener = {
+    [](void *data, wl_registry *reg, uint32_t name, const char *iface, uint32_t ver) {
+        auto *app = static_cast<App *>(data);
+        if (std::strcmp(iface, wl_compositor_interface.name) == 0) {
+            app->compositor = static_cast<wl_compositor *>(
+                wl_registry_bind(reg, name, &wl_compositor_interface, std::min(ver, 4u)));
+        } else if (std::strcmp(iface, wl_shm_interface.name) == 0) {
+            app->shm = static_cast<wl_shm *>(
+                wl_registry_bind(reg, name, &wl_shm_interface, 1));
+        } else if (std::strcmp(iface, zwlr_layer_shell_v1_interface.name) == 0) {
+            app->layer_shell = static_cast<zwlr_layer_shell_v1 *>(
+                wl_registry_bind(reg, name, &zwlr_layer_shell_v1_interface, std::min(ver, 4u)));
+        } else if (std::strcmp(iface, zxdg_output_manager_v1_interface.name) == 0) {
+            app->xdg_out_mgr = static_cast<zxdg_output_manager_v1 *>(
+                wl_registry_bind(reg, name, &zxdg_output_manager_v1_interface, std::min(ver, 3u)));
+        } else if (std::strcmp(iface, wl_output_interface.name) == 0) {
+            auto out = std::make_unique<Output>();
+            out->app = app;
+            out->registry_name = name;
+            out->wl_out = static_cast<wl_output *>(
+                wl_registry_bind(reg, name, &wl_output_interface, std::min(ver, 4u)));
+            Output *raw = out.get();
+            app->outputs.push_back(std::move(out));
+            app->setup_xdg_output(*raw);
+            app->setup_output_surface(*raw);
+        }
+    },
+    [](void *data, wl_registry *, uint32_t name) {
+        auto *app = static_cast<App *>(data);
+        for (auto it = app->outputs.begin(); it != app->outputs.end(); ++it) {
+            if ((*it)->registry_name == name) {
+                app->outputs.erase(it);
+                app->schedule();
+                break;
+            }
+        }
+    }};
+
+static void add_epoll(int epfd, int fd) {
+    if (fd < 0)
+        return;
+    epoll_event ev{};
+    ev.events = EPOLLIN;
+    ev.data.fd = fd;
+    epoll_ctl(epfd, EPOLL_CTL_ADD, fd, &ev);
+}
+
+static void drain_timerfd(int tfd) {
+    uint64_t exp = 0;
+    while (read(tfd, &exp, sizeof(exp)) > 0) {
+    }
+}
+
+} // namespace
+
+int main(int, char **argv) {
+    std::signal(SIGINT, on_signal);
+    std::signal(SIGTERM, on_signal);
+    std::signal(SIGPIPE, SIG_IGN);
+
+    App app;
+    std::string home = get_env("HOME");
+    app.config_home = get_env("XDG_CONFIG_HOME", home + "/.config");
+    app.settings_path = app.config_home + "/koi-pond/pond.toml";
+    app.themes_dir = app.config_home + "/desktop-theme";
+    app.runtime_dir = get_env("XDG_RUNTIME_DIR");
+    {
+        char exe[4096];
+        ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+        std::string self_path = (n > 0) ? std::string(exe, size_t(n)) : std::string(argv[0]);
+        size_t slash = self_path.find_last_of('/');
+        app.bin_dir = (slash == std::string::npos) ? "." : self_path.substr(0, slash);
+    }
+    std::string hypr_sig = get_env("HYPRLAND_INSTANCE_SIGNATURE");
+    if (!hypr_sig.empty() && !app.runtime_dir.empty())
+        app.hypr_dir = app.runtime_dir + "/hypr/" + hypr_sig;
+
+    app.display = wl_display_connect(nullptr);
+    if (!app.display) {
+        std::fprintf(stderr, "Failed to connect to Wayland display.\n");
+        return 1;
+    }
+    app.registry = wl_display_get_registry(app.display);
+    wl_registry_add_listener(app.registry, &kRegistryListener, &app);
+    wl_display_roundtrip(app.display);
+
+    if (!app.compositor || !app.shm || !app.layer_shell) {
+        std::fprintf(stderr, "Missing required Wayland globals (compositor/shm/layer-shell).\n");
+        return 1;
+    }
+
+    // Bind xdg_output and layer surfaces for outputs seen before globals arrived
+    for (auto &o : app.outputs) {
+        app.setup_xdg_output(*o);
+        app.setup_output_surface(*o);
+    }
+    wl_display_roundtrip(app.display);
+
+    app.epfd = epoll_create1(EPOLL_CLOEXEC);
+    app.anim_tfd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+    app.reload_tfd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+    app.hypr_tfd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+    app.hypr_reconn_tfd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+
+    int wl_fd = wl_display_get_fd(app.display);
+    add_epoll(app.epfd, wl_fd);
+    add_epoll(app.epfd, app.anim_tfd);
+    add_epoll(app.epfd, app.reload_tfd);
+    add_epoll(app.epfd, app.hypr_tfd);
+    add_epoll(app.epfd, app.hypr_reconn_tfd);
+
+    // inotify for settings & desktop-theme
+    app.inotify_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (app.inotify_fd >= 0) {
+        uint32_t mask = IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE | IN_ATTRIB;
+        inotify_add_watch(app.inotify_fd, (app.config_home + "/koi-pond").c_str(), mask);
+        inotify_add_watch(app.inotify_fd, app.themes_dir.c_str(), mask);
+        inotify_add_watch(app.inotify_fd, (app.themes_dir + "/palettes").c_str(), mask);
+        add_epoll(app.epfd, app.inotify_fd);
+    }
+
+    // udev monitor for power_supply
+    app.udev_ctx = udev_new();
+    if (app.udev_ctx) {
+        app.udev_mon = udev_monitor_new_from_netlink(app.udev_ctx, "udev");
+        if (app.udev_mon) {
+            udev_monitor_filter_add_match_subsystem_devtype(app.udev_mon, "power_supply", nullptr);
+            udev_monitor_enable_receiving(app.udev_mon);
+            app.udev_fd = udev_monitor_get_fd(app.udev_mon);
+            int fl = fcntl(app.udev_fd, F_GETFL, 0);
+            fcntl(app.udev_fd, F_SETFL, fl | O_NONBLOCK);
+            add_epoll(app.epfd, app.udev_fd);
+        }
+    }
+
+    app.ac = is_plugged_in();
+    if (get_env("KOI_RENDERER") == "cpu")
+        app.vk_disabled = true;
+    app.connect_hypr();
+    app.reload_config();
+
+    epoll_event events[16];
+    while (g_running) {
+        while (wl_display_prepare_read(app.display) != 0)
+            wl_display_dispatch_pending(app.display);
+        if (wl_display_flush(app.display) < 0 && errno != EAGAIN) {
+            wl_display_cancel_read(app.display);
+            break;
+        }
+        int n = epoll_wait(app.epfd, events, 16, -1);
+        if (n < 0) {
+            wl_display_cancel_read(app.display);
+            if (errno == EINTR)
+                continue;
+            break;
+        }
+        bool wl_ready = false;
+        for (int i = 0; i < n; i++) {
+            if (events[i].data.fd == wl_fd)
+                wl_ready = true;
+        }
+        if (wl_ready) {
+            if (wl_display_read_events(app.display) < 0)
+                break;
+            wl_display_dispatch_pending(app.display);
+            // Release idle buffers as soon as wl_buffer.release arrives
+            if (!app.animating) {
+                for (auto &o : app.outputs)
+                    o->release_idle_buffers();
+            }
+        } else {
+            wl_display_cancel_read(app.display);
+        }
+
+        for (int i = 0; i < n; i++) {
+            int fd = events[i].data.fd;
+            if (fd == wl_fd)
+                continue;
+            if (fd == app.anim_tfd) {
+                drain_timerfd(app.anim_tfd);
+                if (app.animating) {
+                    double now = mono_now();
+                    app.elapsed += std::min(0.15, now - app.last_tick) * app.cfg.speed;
+                    app.last_tick = now;
+                    bool rendered = false;
+                    for (auto &o : app.outputs) {
+                        if (app.output_exposed(*o))
+                            rendered |= app.render_output(*o, true);
+                    }
+                    if (rendered)
+                        wl_display_flush(app.display);
+                }
+            } else if (fd == app.inotify_fd) {
+                alignas(inotify_event) char ibuf[4096];
+                bool trigger = false;
+                for (;;) {
+                    ssize_t r = read(app.inotify_fd, ibuf, sizeof(ibuf));
+                    if (r <= 0)
+                        break;
+                    for (ssize_t off = 0; off < r;) {
+                        auto *ev = reinterpret_cast<inotify_event *>(ibuf + off);
+                        if (ev->len > 0) {
+                            std::string fn(ev->name);
+                            if (fn == "current" || fn == "pond.toml" ||
+                                (fn.size() >= 5 && fn.compare(fn.size() - 5, 5, ".toml") == 0))
+                                trigger = true;
+                        }
+                        off += sizeof(inotify_event) + ev->len;
+                    }
+                }
+                if (trigger)
+                    app.arm_timer_ms(app.reload_tfd, 100, false);
+            } else if (fd == app.reload_tfd) {
+                drain_timerfd(app.reload_tfd);
+                app.reload_config();
+            } else if (fd == app.udev_fd) {
+                while (udev_device *dev = udev_monitor_receive_device(app.udev_mon))
+                    udev_device_unref(dev);
+                app.update_power();
+            } else if (fd == app.hypr_sock2) {
+                char hbuf[8192];
+                ssize_t r = recv(app.hypr_sock2, hbuf, sizeof(hbuf), 0);
+                if (r <= 0) {
+                    epoll_ctl(app.epfd, EPOLL_CTL_DEL, app.hypr_sock2, nullptr);
+                    close(app.hypr_sock2);
+                    app.hypr_sock2 = -1;
+                    app.arm_timer_ms(app.hypr_reconn_tfd, 1000, false);
+                } else {
+                    std::string chunk(hbuf, size_t(r));
+                    std::istringstream ss(chunk);
+                    std::string line;
+                    static const char *prefixes[] = {
+                        "fullscreen",   "workspace",       "activespecial",       "monitor",
+                        "openwindow",   "closewindow",     "movewindow",          "moveworkspace",
+                        "configreloaded", "swapactiveworkspaces", "dpms"};
+                    bool relevant = false;
+                    while (std::getline(ss, line)) {
+                        for (const char *pre : prefixes) {
+                            if (line.rfind(pre, 0) == 0) {
+                                relevant = true;
+                                break;
+                            }
+                        }
+                        if (relevant)
+                            break;
+                    }
+                    if (relevant)
+                        app.arm_timer_ms(app.hypr_tfd, 50, false);
+                }
+            } else if (fd == app.hypr_tfd) {
+                drain_timerfd(app.hypr_tfd);
+                app.refresh_hypr_state();
+            } else if (fd == app.hypr_reconn_tfd) {
+                drain_timerfd(app.hypr_reconn_tfd);
+                app.connect_hypr();
+            }
+        }
+    }
+
+    app.outputs.clear();
+    app.vk_ctx.destroy();
+    if (app.udev_mon)
+        udev_monitor_unref(app.udev_mon);
+    if (app.udev_ctx)
+        udev_unref(app.udev_ctx);
+    if (app.hypr_sock2 >= 0)
+        close(app.hypr_sock2);
+    if (app.inotify_fd >= 0)
+        close(app.inotify_fd);
+    close(app.anim_tfd);
+    close(app.reload_tfd);
+    close(app.hypr_tfd);
+    close(app.hypr_reconn_tfd);
+    close(app.epfd);
+    if (app.xdg_out_mgr)
+        zxdg_output_manager_v1_destroy(app.xdg_out_mgr);
+    if (app.layer_shell)
+        zwlr_layer_shell_v1_destroy(app.layer_shell);
+    if (app.shm)
+        wl_shm_destroy(app.shm);
+    if (app.compositor)
+        wl_compositor_destroy(app.compositor);
+    if (app.registry)
+        wl_registry_destroy(app.registry);
+    if (app.display)
+        wl_display_disconnect(app.display);
+    return 0;
+}

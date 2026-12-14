@@ -1,0 +1,266 @@
+#version 450
+layout(local_size_x = 8, local_size_y = 8) in;
+
+const float PI = 3.141592653589793;
+
+struct FinData {
+    vec2 root;
+    vec2 axis;
+    float len;
+    float inv_len;
+    float width;
+    float inv_width;
+    float sweep;
+    float bend;
+    float light;
+    uint color_idx;
+    uint is_tail;
+    uint pad0;
+    uint pad1;
+    uint pad2;
+};
+
+struct FishData {
+    ivec4 bbox;          // x0, y0, x1, y1 in cell coords
+    ivec4 eyes;          // eye0.x, eye0.y, eye1.x, eye1.y
+    float L;
+    float inv_L;
+    float depth;
+    float seg_half;
+    int id;
+    int pad0;
+    int pad1;
+    int pad2;
+    FinData fins[5];
+    vec4 spine_mid_dir[38]; // xy = mid, zw = dir
+    vec4 seg_r[38];         // x = seg_r, y = seg_r2
+};
+
+layout(std430, binding = 0) readonly buffer FrameBuf {
+    int w;
+    int h;
+    int cw;
+    int ch;
+    int cols;
+    int rows;
+    float unit;
+    float t;
+    uint pal[18];
+    uint pad_u0;
+    uint pad_u1;
+    vec4 wave_data[31]; // x = cx, y = cy, z = span, w = phase
+    vec4 ring_data[4];  // x = cx, y = cy, z = r, w = fade
+    FishData fishes[3];
+};
+
+layout(std430, binding = 1) readonly buffer LilyBuf {
+    uint lily_grid[];
+};
+
+layout(std430, binding = 2) writeonly buffer CellBuf {
+    uint cell_grid[];
+};
+
+float hash2i(int x, int y) {
+    uint v = uint(x) * 0x8da6b343u + uint(y) * 0xd8163841u;
+    v = (v ^ (v >> 16u)) * 0x7feb352du;
+    return float(v ^ (v >> 15u)) * (1.0 / 4294967296.0);
+}
+
+uint mix256(uint a, uint b, uint k) {
+    uint inv = 256u - k;
+    uint rb = (((a & 0xff00ffu) * inv + (b & 0xff00ffu) * k) >> 8u) & 0xff00ffu;
+    uint g  = (((a & 0x00ff00u) * inv + (b & 0x00ff00u) * k) >> 8u) & 0x00ff00u;
+    return rb | g;
+}
+
+uint ink(uint ch_code, uint role, float light) {
+    uint k = uint(int(clamp(light, 0.0, 1.0) * 256.0));
+    return (ch_code << 24u) | mix256(pal[0], pal[role], k);
+}
+
+uint stroke_char(vec2 d) {
+    if (abs(d.x) > 2.2 * abs(d.y)) return 45u; // '-'
+    if (abs(d.y) > 2.2 * abs(d.x)) return 124u; // '|'
+    return (d.x * d.y > 0.0) ? 92u : 47u; // '\\' : '/'
+}
+
+uint body_mark(int idx) {
+    // ":;+*ooOO%%#@#@"
+    const uint marks[14] = uint[14](58u, 59u, 43u, 42u, 111u, 111u, 79u, 79u, 37u, 37u, 35u, 64u, 35u, 64u);
+    return marks[clamp(idx, 0, 13)];
+}
+
+void main() {
+    int gx = int(gl_GlobalInvocationID.x);
+    int gy = int(gl_GlobalInvocationID.y);
+    if (gx >= cols || gy >= rows)
+        return;
+
+    int idx = gy * cols + gx;
+
+    // Lilies are drawn last on top of water and fish; early exit if covered by a lily cell.
+    uint lily_cell = lily_grid[idx];
+    if (lily_cell != 0u) {
+        cell_grid[idx] = lily_cell;
+        return;
+    }
+
+    vec2 pc = vec2((float(gx) + 0.5) * float(cw), (float(gy) + 0.5) * float(ch));
+    uint cell = 0u;
+
+    // 1. Water waves
+    float fch = float(ch);
+    float fcw = float(cw);
+    float inv_ch = 1.0 / fch;
+    float inv_cw = 1.0 / fcw;
+    for (int i = 0; i < 31; i++) {
+        vec4 wd = wave_data[i];
+        float py = pc.y - wd.y;
+        if (abs(py) > 3.0 * fch)
+            continue;
+        float px = pc.x - wd.x;
+        float span = wd.z;
+        if (abs(px) > span + 6.0 * fcw)
+            continue;
+        float phase = wd.w;
+        float v = py * inv_ch;
+        float u = px / span + 0.21 * v + 0.18 * sin(phase + v * 0.81);
+        float q = 1.0 - u * u - 0.157 * v * v;
+        if (q <= -0.12)
+            continue;
+        float f = q + 0.12 * sin(phase + u * 5.0);
+        if (f > 0.0) {
+            uint c = (f > 0.48) ? 126u : 45u; // '~' : '-'
+            cell = ink(c, 1u, f * (0.56 + 0.27 * sin(phase + v * 0.4)));
+        }
+    }
+
+    // 2. Water rings
+    for (int i = 0; i < 4; i++) {
+        vec4 rd = ring_data[i];
+        if (rd.w <= 0.0)
+            continue;
+        vec2 p = pc - rd.xy;
+        float r = rd.z;
+        if (abs(p.x) > r + fcw || abs(p.y) > r * 0.57 + fch)
+            continue;
+        float py18 = p.y * 1.8;
+        float d = sqrt(p.x * p.x + py18 * py18);
+        float weight = max(1.0 - abs(d - r) * inv_cw, 0.5 - abs(d - r + 18.0 * unit) * inv_cw);
+        if (weight > 0.0) {
+            cell = ink(stroke_char(vec2(-p.y * 3.24, p.x)), 2u, weight * rd.w);
+        }
+    }
+
+    // 3. Fish (2, 1, 0 in draw order)
+    for (int fi = 0; fi < 3; fi++) {
+        ivec4 bb = fishes[fi].bbox;
+        if (gx < bb.x || gx > bb.z || gy < bb.y || gy > bb.w)
+            continue;
+
+        // 3a. Fins
+        for (int k = 0; k < 5; k++) {
+            FinData fn = fishes[fi].fins[k];
+            vec2 q = pc - fn.root;
+            float u = dot(q, fn.axis) * fn.inv_len;
+            if (u < 0.0 || u > 1.02)
+                continue;
+            vec2 perp = vec2(-fn.axis.y, fn.axis.x);
+            float centre = u * (fn.sweep + fn.bend * u);
+            float envelope = (fn.is_tail != 0u)
+                ? (0.15 + 1.04 * sin(u * 1.39))
+                : (0.18 + 0.83 * sin(pow(max(u, 0.0), 0.84) * PI));
+            float v = (dot(q, perp) * fn.inv_width - centre) / envelope;
+            if (abs(v) > 1.0)
+                continue;
+            float end_u = (fn.is_tail != 0u)
+                ? (0.57 + 0.43 * sin(abs(v) * 2.15))
+                : (0.96 + 0.04 * cos(v * 5.0));
+            if (u > end_u)
+                continue;
+            float slope = fn.sweep + 2.0 * fn.bend * u +
+                v * ((fn.is_tail != 0u) ? (1.35 * cos(u * 1.39)) : (2.5 * cos(u * PI)));
+            float ray = cos(v * ((fn.is_tail != 0u) ? 18.0 : 11.0));
+            uint c = (ray < -0.19) ? 58u : stroke_char(fn.axis * fn.len + perp * (fn.width * slope));
+            if (fn.is_tail != 0u && u < 0.13)
+                c = 43u; // '+'
+            cell = ink(c, fn.color_idx, fn.light * (0.67 + 0.24 * ray + 0.15 * abs(v)) * (1.0 - 0.35 * u));
+        }
+
+        // 3b. Body (closest spine segment)
+        float best_d2 = 1e20;
+        float best_u = 0.0;
+        float best_v = 0.0;
+        float sh = fishes[fi].seg_half;
+        float inv_sh = 1.0 / sh;
+        float inv_L = fishes[fi].inv_L;
+        for (int i = 0; i < 38; i++) {
+            vec4 md = fishes[fi].spine_mid_dir[i];
+            vec2 sr = fishes[fi].seg_r[i].xy;
+            vec2 dp = pc - md.xy;
+            if (abs(dp.x) > sr.x || abs(dp.y) > sr.x)
+                continue;
+            vec2 dir = md.zw;
+            vec2 n = vec2(-dir.y, dir.x);
+            float along = dot(dp, dir);
+            float across = dot(dp, n);
+            float beyond = max(0.0, abs(along) - sh);
+            float d2 = beyond * beyond + across * across;
+            if (d2 < best_d2 && d2 <= sr.y) {
+                best_d2 = d2;
+                best_u = ((float(i) + 0.5) + clamp(along * inv_sh, -1.0, 1.0) * 0.5) * (1.0 / 38.0);
+                best_v = across * inv_L;
+            }
+        }
+        if (best_u > 0.0 && best_u < 1.0) {
+            float u = best_u;
+            float v = best_v;
+            float q = 1.0 - min(u / 0.315, 1.0);
+            float bhalf = 0.104 * sqrt(max(0.0, 1.0 - q * q)) *
+                (0.17 + 0.83 * (0.5 + 0.5 * cos(PI * clamp((u - 0.29) / 0.71, 0.0, 1.0))));
+            float Lb = fishes[fi].L * bhalf;
+            float dd = sqrt(best_d2) / Lb;
+            if (dd <= 1.035) {
+                float fleck = hash2i(int(floor(57.0 * u)), int(floor(74.0 * (v + 0.2))));
+                float u2 = u * u;
+                float u5 = u2 * u2 * u;
+                float light = clamp(0.94 - 0.43 * dd * dd + 0.07 * fleck - 1.1 * v - 0.24 * u5, 0.0, 1.0);
+                float pattern = sin(u * 17.0 + v * 15.0) + 0.58 * cos(u * 28.0 - v * 38.0) +
+                                0.38 * sin(u * 36.0 + v * 59.0) + 0.17 * sin(u * 87.0 + v * 65.0);
+                int id = fishes[fi].id;
+                uint role = 10u; // Ivory
+                if (id == 0) {
+                    vec2 e = vec2((u - 0.114) * 1.25, v + 0.01);
+                    if (pattern > 0.18 || dot(e, e) < 0.0025)
+                        role = 11u; // Scarlet
+                } else if (id == 1) {
+                    role = (pattern < -0.36) ? 14u : 13u; // Honey : Gold
+                } else {
+                    role = (pattern < -0.92) ? 10u : ((pattern > 0.04) ? 11u : 12u); // Ivory : Scarlet : Copper
+                }
+                float density = clamp(0.89 - 0.48 * dd * dd - 0.29 * u + 0.39 * (fleck - 0.46), 0.0, 1.0);
+                uint mark = body_mark(int(13.0 * density));
+                if (dd > 0.93)
+                    mark = (dd > 0.99) ? 43u : 111u; // '+' : 'o'
+                if (u > 0.22 && u < 0.68 && abs(v) < 0.012 && fleck > 0.32) {
+                    int sidx = clamp(int(u * 38.0) - 1, 0, 37);
+                    mark = stroke_char(fishes[fi].spine_mid_dir[sidx].zw);
+                    light *= 0.87;
+                }
+                if (dd > 0.96 && role == 10u)
+                    cell = ink(mark, 16u, fishes[fi].depth * 0.76); // Silk
+                else
+                    cell = ink(mark, role, fishes[fi].depth * light);
+            }
+        }
+
+        // 3c. Eyes
+        ivec4 eyes = fishes[fi].eyes;
+        if ((gx == eyes.x && gy == eyes.y) || (gx == eyes.z && gy == eyes.w)) {
+            cell = ink(64u, 17u, 1.0); // '@' in Eye
+        }
+    }
+
+    cell_grid[idx] = cell;
+}

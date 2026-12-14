@@ -5,8 +5,7 @@ After=graphical-session.target
 ConditionEnvironment=WAYLAND_DISPLAY
 
 [Service]
-Environment=GDK_BACKEND=wayland
-ExecStart=/usr/bin/python3 %h/.local/src/koi-pond/wallpaper.py
+ExecStart=%h/.local/src/koi-pond/koi-wallpaper
 Restart=on-failure
 RestartSec=5
 
