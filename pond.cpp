@@ -155,10 +155,39 @@ struct Cell {
     bool operator==(Cell b) const { return ch == b.ch && rgb == b.rgb; }
     bool operator!=(Cell b) const { return ch != b.ch || rgb != b.rgb; }
 };
+} // namespace
+
+#include "weather.hpp"
+
+namespace {
 struct DamageRect {
     int x, y, w, h;
 };
+// Optional geometry shared by the desktop renderers and the Hyprlock label.
+// Directions are sampled along the fish's actual trail, before its tail beat.
+constexpr int segments = 38;
+constexpr double sizes[] = {518, 425, 385};
+struct Trail {
+    bool active;
+    Vec head;
+    Vec back[segments];
+    double phase;
+};
+struct Ring {
+    Vec centre;
+    double radius, light;
+};
+struct EffectFrame {
+    Trail fish[3];
+    Ring rings[4];
+    int count;
+    bool musicEnabled;
+    double flash;
+};
+
 struct Pond {
+    const EffectFrame *effects = nullptr;
+    Weather weather;
     int w, h, cw, ch, cols, rows;
     double unit;
     const uint32_t *pal = nullptr;
@@ -192,13 +221,15 @@ struct Pond {
     std::vector<LilyCell> lily_cells;
     std::array<uint32_t, Eye + 1> lily_pal{};
     bool lily_pal_valid = false;
+    bool snowy_lilies = false;
+    std::array<uint32_t, Eye + 1> winter_pal{};
 
     struct Sample {
         float u, v, dist;
     };
     std::vector<Sample> samples_buf;
 
-    static constexpr int spine_count = 38;
+    static constexpr int spine_count = segments;
     std::array<double, spine_count + 1> seg_max_half{};
     std::array<float, 257> fin_env_lut{};
     std::array<float, 513> body_half_lut{};
@@ -421,14 +452,29 @@ struct Pond {
         lily_specs.shrink_to_fit();
     }
 
+    void setPalette(const uint32_t *colors) {
+        pal = colors;
+        if (weather.mode == Weather::Snow) {
+            std::copy_n(colors, Eye + 1, winter_pal.begin());
+            winter_pal[Water] = mix(colors[Water], 0x487bb6, .105);
+            winter_pal[Wave] = mix(colors[Wave], Weather::frost(colors), .10);
+            pal = winter_pal.data();
+        }
+    }
+
     void resolveLilies() {
-        if (lily_pal_valid && std::memcmp(lily_pal.data(), pal, sizeof(lily_pal)) == 0)
+        bool snow = weather.mode == Weather::Snow;
+        if (lily_pal_valid && snow == snowy_lilies && std::memcmp(lily_pal.data(), pal, sizeof(lily_pal)) == 0)
             return;
+        snowy_lilies = snow;
         std::memcpy(lily_pal.data(), pal, sizeof(lily_pal));
         lily_cells.resize(lily_specs.size());
         for (size_t i = 0; i < lily_specs.size(); i++) {
             const auto &s = lily_specs[i];
             lily_cells[i] = {s.idx, {mix256(pal[s.role_a], pal[s.role_b], s.t256), s.ch}};
+            if (snow)
+                lily_cells[i].cell = Weather::snowCap(lily_cells[i].cell, Ink(s.role_b), s.t256 / 256.,
+                                                      s.idx % cols, s.idx / cols, pal);
         }
         lily_pal_valid = true;
     }
@@ -477,31 +523,59 @@ struct Pond {
                 }
             }
         }
-        double inv_cw = 1.0 / cw;
+        weather.draw(t, cols, rows, pal, [&](int idx, Cell cell) { grid[idx] = cell; });
         for (int i = 0; i < 4; i++) {
-            double a = t * (1.0 / 9.0) + i * .25, k = fract(a);
-            if (k > .45)
-                continue;
-            int seed = i + int(a) * 4;
-            Vec centre{(.08 + .84 * hash(seed, 23)) * w, (.08 + .84 * hash(seed, 27)) * h};
-            double r = (11 + 240 * k) * unit;
-            double r2 = r - 18 * unit;
-            double fade = (1.0 - k * (1.0 / .45)) * .8;
-            double max_d = r + cw;
-            double min_d = std::max(0.0, r2 - .5 * cw);
-            double max_d2 = max_d * max_d;
-            double min_d2 = min_d * min_d;
-            area(centre, r + cw, r * .57 + ch, [&](Cell &cell, Vec p) {
-                double py18 = p.y * 1.8;
-                double d2 = p.x * p.x + py18 * py18;
-                if (d2 > max_d2 || d2 < min_d2)
-                    return;
-                double d = std::sqrt(d2);
-                double weight = std::max(1.0 - abs(d - r) * inv_cw, .5 - abs(d - r2) * inv_cw);
-                if (weight > 0)
-                    cell = ink(stroke({-p.y * 3.24, p.x}), Glint, weight * fade);
-            });
+            Ring ring = waterRing(i, t);
+            if (ring.radius > 0)
+                drawRing(ring.centre, ring.radius, ring.light);
         }
+    }
+
+    uint32_t ringColor(const uint32_t *colors) const {
+        return effects && effects->flash > 0 ? mix(colors[Glint], colors[Pearl], effects->flash)
+                                             : colors[Glint];
+    }
+
+    // At most two ambient rings overlap. Reuse spare slots for the newest
+    // splashes, displacing ambient rings only when all four slots are needed.
+    Ring waterRing(int i, double t) const {
+        if (effects) {
+            if (i < effects->count)
+                return effects->rings[i];
+            // Leave the water quiet between hits instead of adding unrelated rings.
+            if (effects->musicEnabled)
+                return {};
+        }
+        if (effects && effects->count) {
+            int newest = int(std::floor(t * (4.0 / 9.0)));
+            i = (i - effects->count - newest) & 3;
+        }
+        double a = t * (1.0 / 9.0) + i * .25, k = fract(a);
+        if (k > .45)
+            return {};
+        int seed = i + int(a) * 4;
+        return {{(.08 + .84 * hash(seed, 23)) * w, (.08 + .84 * hash(seed, 27)) * h},
+                (11 + 240 * k) * unit, (1.0 - k * (1.0 / .45)) * .8};
+    }
+
+    void drawRing(Vec centre, double r, double fade) {
+        uint32_t color = ringColor(pal);
+        double inv_cw = 1.0 / cw;
+        double r2 = r - 18 * unit;
+        double max_d = r + cw;
+        double min_d = std::max(0.0, r2 - .5 * cw);
+        double max_d2 = max_d * max_d;
+        double min_d2 = min_d * min_d;
+        area(centre, r + cw, r * .57 + ch, [&](Cell &cell, Vec p) {
+            double py18 = p.y * 1.8;
+            double d2 = p.x * p.x + py18 * py18;
+            if (d2 > max_d2 || d2 < min_d2)
+                return;
+            double d = std::sqrt(d2);
+            double weight = std::max(1.0 - abs(d - r) * inv_cw, .5 - abs(d - r2) * inv_cw);
+            if (weight > 0)
+                cell = {mix(pal[Water], color, weight * fade), stroke({-p.y * 3.24, p.x})};
+        });
     }
 
     // Sweep a fin out from the spine. The outer rays trail the inner ones.
@@ -547,11 +621,8 @@ struct Pond {
         });
     }
 
-    void fish(int id, double t, double size) {
-        double L = size * unit;
-        float inv_L = float(1.0 / L);
+    template<bool gpu = false> double routeDistance(int id, double t, double beat) const {
         auto &path = paths[id];
-        double beat = t * (2.85 + id * .38) + id * 1.76;
         // Stagger the three routes with smooth changes of pace at crossings.
         static constexpr int offsets[3][16] = {
             {0, -210, -190, -120, -40, 110, 180, 10, -190, -280, -180, -40, 90, 200, 200, 110},
@@ -564,26 +635,58 @@ struct Pond {
         double a = pace(-1), b = pace(0), c = pace(1), d = pace(2);
         double drift =
             b + .5 * f * ((c - a) + f * (2 * a - 5 * b + 4 * c - d + f * (3 * b - 3 * c + d - a)));
-        double s = path.samples.size() * phase * (1.0 / 16.0) * (id ? 2 : 1) +
-                   unit * (drift + 12 * fsin(.7 * t) + 6 * fsin(beat * .5));
+        auto wave = [](double x) { return gpu ? std::sin(x) : fsin(x); };
+        return path.samples.size() * phase * (1.0 / 16.0) * (id ? 2 : 1) +
+               unit * (drift + 12 * wave(.7 * t) + 6 * wave(beat * .5));
+    }
+
+    template<bool gpu = false>
+    void buildSpine(int id, double t, double beat, double L, Vec *spine, Vec *directions) const {
+        double seg_len = L * .758 / segments;
+        // A travelling curvature wave grows toward the caudal peduncle.
+        auto bend = [&](auto direction) {
+            for (int i = 1; i <= segments; i++) {
+                double u = (i - .5) / segments;
+                Vec dir = direction(i, u);
+                double phase = beat - u * 5.7;
+                double sway = (.03 + .48 * u * u) * (gpu ? std::sin(phase) : fsin(phase));
+                double cs = gpu ? std::cos(sway) : fcos(sway);
+                double sn = gpu ? std::sin(sway) : fsin(sway);
+                Vec rot = dir * cs + dir.normal() * sn;
+                directions[i] = rot * (1.0 / rot.length());
+                spine[i] = spine[i - 1] + directions[i] * seg_len;
+            }
+        };
+        if (effects && effects->fish[id].active) {
+            const Trail &trail = effects->fish[id];
+            spine[0] = trail.head;
+            bend([&](int i, double) { return trail.back[i - 1]; });
+        } else {
+            const Route &path = paths[id];
+            double s = routeDistance<gpu>(id, t, beat);
+            spine[0] = path.at(s);
+            bend([&](int, double u) {
+                double sa = s - L * .758 * u;
+                return path.at(sa - 3) - path.at(sa + 3);
+            });
+        }
+    }
+
+    double tailBeat(int id, double t) const {
+        double beat = t * (2.85 + id * .38) + id * 1.76;
+        return effects && effects->fish[id].active ? beat + effects->fish[id].phase : beat;
+    }
+
+    void fish(int id, double t) {
+        double L = sizes[id] * unit;
+        float inv_L = float(1.0 / L);
+        double beat = tailBeat(id, t);
         double depth = .91 + .085 * fsin(t * .66 + id * 2.);
         constexpr int count = spine_count;
         Vec spine[count + 1];
         Vec spine_dir[count + 1];
-        spine[0] = path.at(s);
+        buildSpine(id, t, beat, L, spine, spine_dir);
         double seg_len = L * .758 / count;
-        // A travelling curvature wave grows toward the caudal peduncle.
-        for (int i = 1; i <= count; i++) {
-            double u = (i - .5) / count;
-            double sa = s - L * .758 * u;
-            Vec dir = path.at(sa - 3) - path.at(sa + 3);
-            double sway = (.03 + .48 * u * u) * fsin(beat - u * 5.7);
-            double cs = fcos(sway), sn = fsin(sway);
-            Vec rot = dir * cs + dir.normal() * sn;
-            double inv_len = 1.0 / rot.length();
-            spine_dir[i] = rot * inv_len;
-            spine[i] = spine[i - 1] + spine_dir[i] * seg_len;
-        }
         Ink fins = id == 1 ? Honey : Fin;
         for (double side : {-1., 1.}) {
             for (int k : {12, 25}) {
@@ -708,14 +811,14 @@ struct Pond {
     }
 
     void compose(double t, const uint32_t *colors, bool include_lilies = true) {
-        pal = colors;
+        setPalette(colors);
         if (grid.size() != size_t(cols * rows))
             grid.resize(cols * rows);
         std::fill(grid.begin(), grid.end(), Cell{});
         water(t);
-        fish(2, t, 385);
-        fish(1, t, 425);
-        fish(0, t, 518);
+        fish(2, t);
+        fish(1, t);
+        fish(0, t);
         if (include_lilies && !lily_specs.empty()) {
             resolveLilies();
             for (const auto &lc : lily_cells)
@@ -846,7 +949,7 @@ struct Pond {
 
     // Render static lilies onto a transparent ARGB32 (premultiplied) buffer for Hyprlock.
     void drawLiliesARGB(const uint32_t *colors, uint32_t *buffer) {
-        pal = colors;
+        setPalette(colors);
         prepareGlyphs();
         resolveLilies();
         std::memset(buffer, 0, size_t(w) * size_t(h) * sizeof(uint32_t));
@@ -876,6 +979,12 @@ struct Pond {
 extern "C" {
 Pond *pond_new(int w, int h) {
     return new Pond(w, h);
+}
+void pond_weather(Pond *pond, const char *name, double density) {
+    Weather weather;
+    if (weather.setMode(name) && density >= .25 && density <= 2)
+        weather.density = density;
+    pond->weather = weather;
 }
 void pond_render(Pond *pond, double t, const uint32_t *colors, uint32_t *pixels) {
     pond->draw(t, colors, pixels);

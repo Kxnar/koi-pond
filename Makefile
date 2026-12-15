@@ -4,12 +4,16 @@ CFLAGS += -O3 -Wall -Wextra
 WL_PROTO_DIR := $(shell pkg-config --variable=pkgdatadir wayland-protocols)
 XDG_SHELL_XML := $(WL_PROTO_DIR)/stable/xdg-shell/xdg-shell.xml
 XDG_OUTPUT_XML := $(WL_PROTO_DIR)/unstable/xdg-output/xdg-output-unstable-v1.xml
+CURSOR_XML := $(WL_PROTO_DIR)/staging/cursor-shape/cursor-shape-v1.xml
+TABLET_XML := $(WL_PROTO_DIR)/stable/tablet/tablet-v2.xml
 LAYER_SHELL_XML := protocols/wlr-layer-shell-unstable-v1.xml
 
-PROTO_HDRS := build/xdg-shell-client-protocol.h \
+PROTO_HDRS := build/cursor-shape-v1-client-protocol.h \
+              build/xdg-shell-client-protocol.h \
               build/xdg-output-unstable-v1-client-protocol.h \
               build/wlr-layer-shell-unstable-v1-client-protocol.h
-PROTO_SRCS := build/xdg-shell-protocol.c \
+PROTO_SRCS := build/cursor-shape-v1-protocol.c build/tablet-v2-protocol.c \
+              build/xdg-shell-protocol.c \
               build/xdg-output-unstable-v1-protocol.c \
               build/wlr-layer-shell-unstable-v1-protocol.c
 PROTO_OBJS := $(PROTO_SRCS:.c=.o)
@@ -18,10 +22,17 @@ SPV_HDRS := build/pond_grid_comp_spv.h \
             build/pond_blit_vert_spv.h \
             build/pond_blit_frag_spv.h
 
-all: libpond.so koi-lock koi-wallpaper
+all: libpond.so koi-lock koi-wallpaper build/koi-music
 
 build:
 	mkdir -p build
+
+build/cursor-shape-v1-client-protocol.h: $(CURSOR_XML) | build
+	wayland-scanner client-header $< $@
+build/cursor-shape-v1-protocol.c: $(CURSOR_XML) | build
+	wayland-scanner private-code $< $@
+build/tablet-v2-protocol.c: $(TABLET_XML) | build
+	wayland-scanner private-code $< $@
 
 build/xdg-shell-client-protocol.h: $(XDG_SHELL_XML) | build
 	wayland-scanner client-header $< $@
@@ -55,13 +66,16 @@ build/pond_blit_vert_spv.h: shaders/pond_blit.vert | build
 build/pond_blit_frag_spv.h: shaders/pond_blit.frag | build
 	$(call SPV_TO_H,pond_blit_frag_spv)
 
-libpond.so: pond.cpp
+libpond.so: pond.cpp weather.hpp
 	$(CXX) $(CXXFLAGS) -shared $< -o $@ $$(pkg-config --cflags --libs cairo)
 
-koi-lock: lock.cpp pond.cpp
+build/koi-music: music.cpp spectrum.hpp beat.hpp | build
+	$(CXX) $(CXXFLAGS) $< -o $@ $$(pkg-config --cflags --libs libpulse fftw3f)
+
+koi-lock: lock.cpp pond.cpp weather.hpp lock_effects.hpp
 	$(CXX) $(CXXFLAGS) $< -o $@ $$(pkg-config --cflags --libs cairo libpng)
 
-koi-wallpaper: wallpaper.cpp pond.cpp vk_min.h vk_renderer.hpp $(PROTO_HDRS) $(PROTO_OBJS) $(SPV_HDRS)
+koi-wallpaper: wallpaper.cpp pond.cpp weather.hpp local_weather.hpp effects.hpp beat.hpp lock_effects.hpp vk_min.h vk_renderer.hpp $(PROTO_HDRS) $(PROTO_OBJS) $(SPV_HDRS)
 	$(CXX) $(CXXFLAGS) -Ibuild wallpaper.cpp $(PROTO_OBJS) -o $@ \
 		$$(pkg-config --cflags --libs wayland-client cairo libudev vulkan)
 
@@ -69,3 +83,18 @@ clean:
 	rm -rf build libpond.so koi-lock koi-wallpaper
 
 .PHONY: all clean
+
+build/test-effects: tests/effects.cpp pond.cpp weather.hpp effects.hpp beat.hpp | build
+	$(CXX) $(CXXFLAGS) $< -o $@ $$(pkg-config --cflags --libs cairo)
+
+build/test-music: tests/music.cpp spectrum.hpp beat.hpp | build
+	$(CXX) $(CXXFLAGS) $< -o $@ $$(pkg-config --cflags --libs fftw3f)
+
+build/test-weather: tests/weather.cpp pond.cpp weather.hpp | build
+	$(CXX) $(CXXFLAGS) $< -o $@
+
+.PHONY: test
+test: build/test-effects build/test-music build/test-weather
+	./build/test-effects
+	./build/test-music
+	./build/test-weather

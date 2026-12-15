@@ -4,6 +4,8 @@
 
 #define KOI_EMBEDDED
 #include "pond.cpp"
+#include "effects.hpp"
+#include "lock_effects.hpp"
 #include "vk_renderer.hpp"
 
 #include <cairo.h>
@@ -16,6 +18,8 @@
 #include <cstring>
 #include <ctime>
 #include <dirent.h>
+#include <spawn.h>
+#include <sys/wait.h>
 #include <fcntl.h>
 #include <fstream>
 #include <libudev.h>
@@ -42,6 +46,7 @@ extern "C" {
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #undef namespace
 #include "xdg-output-unstable-v1-client-protocol.h"
+#include "cursor-shape-v1-client-protocol.h"
 }
 
 namespace {
@@ -167,6 +172,9 @@ static const char *kRoles[Eye + 1] = {
     "pollen", "ivory", "scarlet", "copper",  "gold",  "honey", "fin",   "silk",   "eye"};
 
 struct Config {
+    EffectSettings effects;
+    Weather weather;
+    std::string place;
     bool animate = true;
     double fps = 30.0;
     double speed = 1.0;
@@ -322,6 +330,66 @@ static bool load_config(const std::string &settings_path, const std::string &the
         if (i == 0)
             water_rgb = blended;
     }
+    // Missing sections retain opt-out defaults on older installations.
+    auto &fx = c.effects;
+    auto toggle = [&](const char *section, bool &enabled) {
+        const auto &table = cfg_doc.tables[section];
+        auto it = table.find("enabled");
+        if (it == table.end())
+            return;
+        if (it->second != "true" && it->second != "false")
+            err = std::string("Invalid ") + section + ".enabled";
+        enabled = it->second == "true";
+    };
+    auto number = [&](const char *section, const char *key, double &value, double lo, double hi) {
+        const auto &table = cfg_doc.tables[section];
+        auto it = table.find(key);
+        if (it == table.end())
+            return;
+        char *end;
+        double n = std::strtod(it->second.c_str(), &end);
+        if (*end || !(n >= lo && n <= hi))
+            err = std::string("Invalid ") + section + "." + key;
+        else
+            value = n;
+    };
+    toggle("follow", fx.follow);
+    number("follow", "speed", fx.followSpeed, 60, 1000);
+    number("follow", "spread", fx.spread, 30, 400);
+    number("follow", "linger", fx.linger, .2, 60);
+    toggle("chase", fx.chase);
+    number("chase", "interval", fx.interval, 2, 600);
+    number("chase", "duration", fx.duration, 1, 60);
+    number("chase", "speed", fx.chaseSpeed, 60, 1000);
+    number("chase", "gap", fx.gap, 0, 400);
+    auto splash = [&](const char *section, SplashSettings &style, double minDelay) {
+        toggle(section, style.enabled);
+        number(section, "radius", style.radius, 40, 700);
+        number(section, "duration", style.duration, .2, 8);
+        number(section, "intensity", style.intensity, .1, 4);
+        number(section, "cooldown", style.cooldown, minDelay, 5);
+    };
+    splash("click", fx.click, 0);
+    splash("music", fx.music, .1);
+    number("music", "sensitivity", fx.sensitivity, .1, 10);
+    const auto &weather = cfg_doc.tables["weather"];
+    if (auto it = weather.find("mode"); it != weather.end()) {
+        std::string name;
+        if (!unquote_toml_str(it->second, name))
+            err = "Invalid weather.mode";
+        else if (name == "nearby")
+            c.place = "@nearby";
+        else if (name == "auto") {
+            auto city = weather.find("city");
+            if (city == weather.end() || !unquote_toml_str(city->second, c.place) ||
+                trim(c.place).empty() || c.place.size() > 120 || c.place == "@nearby")
+                err = "Set weather.city before enabling auto weather";
+        } else if (!c.weather.setMode(name.c_str()))
+            err = "Invalid weather.mode";
+    }
+    number("weather", "density", c.weather.density, .25, 2);
+    if (!err.empty())
+        return false;
     out = std::move(c);
     return true;
 }
@@ -613,6 +681,26 @@ struct Output {
     ShmBuffer slots[2];
     vkpond::VkOutput vk_out;
     std::unique_ptr<Pond> pond;
+    std::unique_ptr<Interactions> effects;
+    bool accepts_pointer = false;
+
+    void clear_effects() {
+        if (pond)
+            pond->effects = nullptr;
+        effects.reset();
+    }
+
+    Interactions &interactions() {
+        if (!effects)
+            effects = std::make_unique<Interactions>();
+        return *effects;
+    }
+
+    void update_effects(const EffectSettings &cfg, double t, double now) {
+        interactions().update(*pond, cfg, t, now);
+        pond->effects = &effects->frame;
+    }
+
     std::vector<DamageRect> damage;
 
     void release_idle_buffers() {
@@ -647,6 +735,83 @@ struct Output {
     }
 };
 
+struct ChildPipe {
+    pid_t pid = -1;
+    int fd = -1;
+    ~ChildPipe() { stop(); }
+
+    void stop() {
+        if (fd >= 0)
+            close(fd);
+        if (pid > 0) {
+            kill(pid, SIGTERM);
+            while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
+        }
+        fd = -1;
+        pid = -1;
+    }
+
+    bool start(char **argv) {
+        int pipefd[2];
+        if (pipe2(pipefd, O_CLOEXEC | O_NONBLOCK) < 0)
+            return false;
+        posix_spawn_file_actions_t actions;
+        posix_spawn_file_actions_init(&actions);
+        posix_spawn_file_actions_adddup2(&actions, pipefd[1], STDOUT_FILENO);
+        int error = posix_spawnp(&pid, argv[0], &actions, nullptr, argv, environ);
+        posix_spawn_file_actions_destroy(&actions);
+        close(pipefd[1]);
+        if (error) {
+            std::fprintf(stderr, "Cannot start %s: %s\n", argv[0], std::strerror(error));
+            close(pipefd[0]);
+            pid = -1;
+            return false;
+        }
+        fd = pipefd[0];
+        return true;
+    }
+
+};
+
+struct Music : ChildPipe {
+    std::string path;
+    BeatDetector detector;
+    double retry = 0;
+    explicit Music(const std::string &bin) : path(bin + "/build/koi-music") {}
+
+    // Process each audio hop once, even when several arrive in one frame.
+    Beat tick(double now, const EffectSettings &cfg) {
+        if (now < retry)
+            return {};
+        char *argv[] = {path.data(), nullptr};
+        if (fd < 0 && !start(argv)) {
+            retry = now + 5;
+            return {};
+        }
+        Spectrum levels[128];
+        ssize_t bytes = read(fd, levels, sizeof levels);
+        if (bytes < 0 && (errno == EAGAIN || errno == EINTR))
+            return {};
+        if (bytes <= 0) {
+            stop();
+            detector = {};
+            retry = now + 3;
+            return {};
+        }
+        Beat beat;
+        for (size_t i = 0; i < size_t(bytes) / sizeof(Spectrum); i++) {
+            Beat hit = detector.feed(levels[i], cfg.sensitivity, cfg.music.cooldown);
+            if (hit.strength > beat.strength)
+                beat = hit;
+        }
+        return beat;
+    }
+};
+
+static void add_epoll(int epfd, int fd);
+
+#include "local_weather.hpp"
+
 struct App {
     std::string config_home;
     std::string settings_path;
@@ -667,6 +832,15 @@ struct App {
     bool vk_ready = false;
     bool vk_disabled = false;
 
+    uint32_t seat_name = 0, seat_version = 0, shape_name = 0;
+    wl_seat *seat = nullptr;
+    wl_pointer *pointer = nullptr;
+    wp_cursor_shape_device_v1 *cursor = nullptr;
+    wl_surface *focus = nullptr;
+    Vec point{};
+    std::unique_ptr<Music> music;
+    int lock_fd = -1;
+    LocalWeather local;
     Config cfg;
     bool has_cfg = false;
     bool ac = false;
@@ -746,8 +920,6 @@ struct App {
                 return false;
             }
         }
-        if (!o.pond || o.pond->w != o.width || o.pond->h != o.height)
-            o.pond = std::make_unique<Pond>(o.width, o.height, true);
         if (o.vk_out.swapchain && o.vk_out.width == o.width && o.vk_out.height == o.height)
             return true;
         // Free CPU SHM slots before attaching Vulkan swapchain
@@ -784,9 +956,6 @@ struct App {
                 return false;
             newly_created = true;
         }
-        if (!o.pond || o.pond->w != o.width || o.pond->h != o.height)
-            o.pond = std::make_unique<Pond>(o.width, o.height, true);
-
         bool force_full = newly_created || buf.prev_grid.empty();
         o.pond->drawDamageWithState(current_t(), cfg.colors, buf.pixels, buf.prev_grid,
                                     buf.prev_water, &o.damage, force_full);
@@ -825,6 +994,9 @@ struct App {
     bool render_output(Output &o, bool is_animation) {
         if (!o.configured || o.width < 8 || o.height < 8 || !has_cfg)
             return false;
+        if (!o.pond || o.pond->w != o.width || o.pond->h != o.height)
+            o.pond = std::make_unique<Pond>(o.width, o.height, true);
+        o.pond->weather = cfg.weather;
         if (is_animation && ensure_vk(o)) {
             if (o.vk_out.render(current_t(), cfg.colors, *o.pond)) {
                 o.needs_static_redraw = false;
@@ -846,6 +1018,225 @@ struct App {
             o.vk_out.destroy();
         }
         return render_output_shm(o, is_animation);
+    }
+
+    Output *focused() {
+        for (auto &o : outputs)
+            if (o->surface == focus && o->accepts_pointer)
+                return o.get();
+        return nullptr;
+    }
+
+    void motion(wl_fixed_t x, wl_fixed_t y) {
+        point = {wl_fixed_to_double(x), wl_fixed_to_double(y)};
+        if (cfg.effects.follow)
+            if (auto *o = focused())
+                o->interactions().point(point, mono_now());
+    }
+
+    void release_pointer() {
+        if (cursor)
+            wp_cursor_shape_device_v1_destroy(cursor);
+        if (pointer) {
+            if (seat_version >= WL_POINTER_RELEASE_SINCE_VERSION)
+                wl_pointer_release(pointer);
+            else
+                wl_pointer_destroy(pointer);
+        }
+        pointer = nullptr;
+        cursor = nullptr;
+        focus = nullptr;
+    }
+
+    void release_seat() {
+        release_pointer();
+        if (seat) {
+            if (seat_version >= WL_SEAT_RELEASE_SINCE_VERSION)
+                wl_seat_release(seat);
+            else
+                wl_seat_destroy(seat);
+        }
+        seat = nullptr;
+    }
+
+    void pointer_capabilities(uint32_t caps) {
+        if (!(caps & WL_SEAT_CAPABILITY_POINTER)) {
+            release_pointer();
+            return;
+        }
+        if (pointer)
+            return;
+        pointer = wl_seat_get_pointer(seat);
+        if (shape_name) {
+            auto *mgr = static_cast<wp_cursor_shape_manager_v1 *>(
+                wl_registry_bind(registry, shape_name, &wp_cursor_shape_manager_v1_interface, 1));
+            cursor = wp_cursor_shape_manager_v1_get_pointer(mgr, pointer);
+            wp_cursor_shape_manager_v1_destroy(mgr);
+        }
+        static const wl_pointer_listener listener = [] {
+            wl_pointer_listener l{};
+            l.enter = [](void *d, wl_pointer *, uint32_t serial, wl_surface *s, wl_fixed_t x, wl_fixed_t y) {
+                auto *app = static_cast<App *>(d);
+                app->focus = s;
+                if (app->cursor)
+                    wp_cursor_shape_device_v1_set_shape(app->cursor, serial, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+                app->motion(x, y);
+            };
+            l.leave = [](void *d, wl_pointer *, uint32_t, wl_surface *) {
+                static_cast<App *>(d)->focus = nullptr;
+            };
+            l.motion = [](void *d, wl_pointer *, uint32_t, wl_fixed_t x, wl_fixed_t y) {
+                static_cast<App *>(d)->motion(x, y);
+            };
+            l.button = [](void *d, wl_pointer *, uint32_t, uint32_t, uint32_t, uint32_t state) {
+                auto *app = static_cast<App *>(d);
+                if (state == WL_POINTER_BUTTON_STATE_PRESSED && app->cfg.effects.click.enabled)
+                    if (auto *o = app->focused())
+                        o->interactions().click(app->cfg.effects, app->point, mono_now());
+            };
+            l.axis = [](void *, wl_pointer *, uint32_t, uint32_t, wl_fixed_t) {};
+            l.frame = [](void *, wl_pointer *) {};
+            l.axis_source = [](void *, wl_pointer *, uint32_t) {};
+            l.axis_stop = [](void *, wl_pointer *, uint32_t, uint32_t) {};
+            l.axis_discrete = [](void *, wl_pointer *, uint32_t, int32_t) {};
+            return l;
+        }();
+        wl_pointer_add_listener(pointer, &listener, this);
+    }
+
+    void sync_inputs() {
+        const auto &fx = cfg.effects;
+        bool want = animating && (fx.follow || fx.click.enabled);
+        if (want && seat_name && !seat) {
+            seat = static_cast<wl_seat *>(wl_registry_bind(registry, seat_name, &wl_seat_interface,
+                                                          seat_version));
+            static const wl_seat_listener listener = {
+                [](void *d, wl_seat *, uint32_t caps) { static_cast<App *>(d)->pointer_capabilities(caps); },
+                [](void *, wl_seat *, const char *) {}};
+            wl_seat_add_listener(seat, &listener, this);
+        } else if (!want && seat) {
+            release_seat();
+        }
+        if (!animating || !fx.music.enabled)
+            music.reset();
+        for (auto &o : outputs) {
+            bool visible = animating && output_exposed(*o);
+            // Keep the last pose during a manual or battery freeze.
+            if (!fx.any() || (clock_speed > 0 && !visible))
+                o->clear_effects();
+            bool active = want && visible;
+            if (o->accepts_pointer == active || !o->surface)
+                continue;
+            o->accepts_pointer = active;
+            wl_region *region = active ? nullptr : wl_compositor_create_region(compositor);
+            wl_surface_set_input_region(o->surface, region);
+            if (region)
+                wl_region_destroy(region);
+            wl_surface_commit(o->surface);
+        }
+    }
+
+    Beat music_beat(double now) {
+        if (!cfg.effects.music.enabled)
+            return {};
+        if (!music)
+            music = std::make_unique<Music>(bin_dir);
+        return music->tick(now, cfg.effects);
+    }
+
+    void animate_effects() {
+        double now = mono_now();
+        Beat beat = music_beat(now);
+        for (auto &o : outputs) {
+            if (o->pond && output_exposed(*o)) {
+                if (beat.strength > 0)
+                    o->interactions().music(*o->pond, now, beat);
+                o->update_effects(cfg.effects, current_t(now), now);
+            }
+        }
+    }
+
+    void setup_lock_socket(bool enabled, const std::string &dir) {
+        if (enabled == (lock_fd >= 0))
+            return;
+        std::string path = dir + "/effects.sock";
+        if (!enabled) {
+            close(lock_fd);
+            lock_fd = -1;
+            unlink(path.c_str());
+            return;
+        }
+        sockaddr_un addr{};
+        if (!socketAddress(addr, path))
+            return;
+        lock_fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+        if (lock_fd < 0)
+            return;
+        unlink(path.c_str());
+        if (bind(lock_fd, reinterpret_cast<sockaddr *>(&addr), sizeof addr) < 0) {
+            close(lock_fd);
+            lock_fd = -1;
+            return;
+        }
+        add_epoll(epfd, lock_fd);
+    }
+
+    void lock_frame() {
+        LockRequest req{};
+        sockaddr_un client{};
+        socklen_t len = sizeof client;
+        if (recvfrom(lock_fd, &req, sizeof req, 0, reinterpret_cast<sockaddr *>(&client), &len)
+                != sizeof req || outputs.empty() || !ac || !cfg.animate)
+            return;
+        // Hyprlock has one 1920x1080 label. Use the output under its pointer,
+        // falling back to the first display for a keyboard-only session.
+        Output *out = outputs.front().get();
+        Vec pos{};
+        bool found = false;
+        if (req.hasPoint) {
+            for (auto &o : outputs) {
+                Vec local{double(req.x) - o->logical_x, double(req.y) - o->logical_y};
+                if (local.x >= 0 && local.y >= 0 && local.x < o->width && local.y < o->height) {
+                    out = o.get();
+                    pos = local;
+                    found = true;
+                    break;
+                }
+            }
+        }
+        if (!out->pond)
+            return;
+        auto &state = out->interactions();
+        double now = mono_now();
+        if (req.kind == LockRequest::Click) {
+            if (found)
+                state.click(cfg.effects, pos, now);
+            return;
+        }
+        if (req.kind == LockRequest::Frame) {
+            if (found && cfg.effects.follow && (pos - state.pointer).length() >= 1)
+                state.point(pos, now);
+            if (!animating && cfg.effects.music.enabled) {
+                // A visible lock can cover a fullscreen app. Sample only
+                // while its existing label requests keep arriving.
+                Beat beat = music_beat(now);
+                if (beat.strength > 0)
+                    state.music(*out->pond, now, beat);
+                arm_timer_ms(anim_tfd, std::max(500, int(2000 / cfg.fps)), false);
+            }
+        }
+        out->update_effects(cfg.effects, current_t(now), now);
+        EffectFrame result = state.frame;
+        if (out->width != 1920 || out->height != 1080) {
+            auto scale = [&](Vec v) { return Vec{v.x * 1920 / out->width, v.y * 1080 / out->height}; };
+            for (auto &fish : result.fish)
+                fish.head = scale(fish.head);
+            for (int i = 0; i < result.count; i++) {
+                result.rings[i].centre = scale(result.rings[i].centre);
+                result.rings[i].radius /= out->pond->unit;
+            }
+        }
+        sendto(lock_fd, &result, sizeof result, MSG_NOSIGNAL, reinterpret_cast<sockaddr *>(&client), len);
     }
 
     void schedule() {
@@ -871,13 +1262,16 @@ struct App {
             arm_anim_timer();
         }
 
+        sync_inputs();
+        local.sync(epfd, cfg, animating);
+
         // Release idle Vulkan swapchains -> commit 1 static SHM frame -> release SHM on wl_buffer.release
         bool any_vk_left = false;
         for (auto &o : outputs) {
             if (!animating || !output_exposed(*o)) {
                 if (o->vk_out.swapchain) {
                     o->vk_out.destroy();
-                    render_output_shm(*o, false);
+                    render_output(*o, false);
                     if (display)
                         wl_display_flush(display);
                 }
@@ -930,6 +1324,14 @@ struct App {
                 st << ' ';
             st << hex;
         }
+        bool interactive = moving && cfg.effects.any();
+        setup_lock_socket(interactive, koi_rt);
+        if (interactive)
+            st << "\nfx " << cfg.effects.follow << ' ' << cfg.effects.click.enabled;
+        if (cfg.weather.mode != Weather::Clear)
+            st << "\nweather " << Weather::names[cfg.weather.mode] << ' ' << cfg.weather.density;
+        if (!cfg.place.empty())
+            st << "\nlocal " << Weather::names[cfg.weather.mode] << ' ' << local.status;
         std::string st_s = st.str();
         write_file_atomic(koi_rt + "/lock.state", st_s.data(), st_s.size());
 
@@ -959,6 +1361,10 @@ struct App {
             std::vector<uint32_t> rgb(1920 * 1080);
             {
                 Pond tmp_pond(1920, 1080, true);
+                tmp_pond.weather = cfg.weather;
+                if (!outputs.empty() && outputs.front()->width == tmp_pond.w &&
+                    outputs.front()->height == tmp_pond.h && outputs.front()->effects)
+                    tmp_pond.effects = &outputs.front()->effects->frame;
                 tmp_pond.draw(current_t(), cfg.colors, rgb.data());
             }
             cairo_surface_t *img = cairo_image_surface_create_for_data(
@@ -985,8 +1391,10 @@ struct App {
         if (moving) {
             int interval = std::max(66, int(std::lround(1000.0 / cfg.fps)));
             lay << "label {\n"
-                << "    text = cmd[update:" << interval << "] exec " << bin_dir << "/koi-lock\n"
-                << "    text_align = left\n"
+                << "    text = cmd[update:" << interval << "] exec " << bin_dir << "/koi-lock\n";
+            if (cfg.effects.click.enabled)
+                lay << "    onclick = " << bin_dir << "/koi-lock --click\n";
+            lay << "    text_align = left\n"
                 << "    halign = left\n"
                 << "    valign = top\n"
                 << "    position = 0, 1\n"
@@ -1013,6 +1421,27 @@ struct App {
             std::printf("Keeping last valid palette. %s\n", err.c_str());
             std::fflush(stdout);
             return;
+        }
+        for (auto &o : outputs) {
+            if (!o->effects)
+                continue;
+            auto &state = *o->effects;
+            if (cfg.effects.chase != next.effects.chase)
+                state.start = -1;
+            if (cfg.effects.follow != next.effects.follow)
+                state.moved = -1e9;
+            if (!next.effects.chase && !next.effects.follow)
+                for (auto &fish : state.frame.fish)
+                    fish.active = false;
+            if (cfg.effects.click.enabled != next.effects.click.enabled ||
+                cfg.effects.music.enabled != next.effects.music.enabled) {
+                for (auto &s : state.splashes)
+                    if (!(s.music ? next.effects.music.enabled : next.effects.click.enabled))
+                        s = {};
+                state.frame.count = 0;
+                state.frame.musicEnabled = next.effects.music.enabled;
+                state.frame.flash = 0;
+            }
         }
         cfg = std::move(next);
         has_cfg = true;
@@ -1167,6 +1596,8 @@ struct App {
                 auto *out = static_cast<Output *>(data);
                 zwlr_layer_surface_v1_ack_configure(ls, serial);
                 bool size_changed = (out->width != int(w) || out->height != int(h));
+                if (size_changed)
+                    out->clear_effects();
                 out->width = int(w);
                 out->height = int(h);
                 out->configured = true;
@@ -1229,6 +1660,13 @@ static const wl_registry_listener kRegistryListener = {
         } else if (std::strcmp(iface, zxdg_output_manager_v1_interface.name) == 0) {
             app->xdg_out_mgr = static_cast<zxdg_output_manager_v1 *>(
                 wl_registry_bind(reg, name, &zxdg_output_manager_v1_interface, std::min(ver, 3u)));
+        } else if (std::strcmp(iface, wl_seat_interface.name) == 0 && !app->seat_name) {
+            app->seat_name = name;
+            app->seat_version = std::min(ver, 5u);
+            if (app->animating)
+                app->sync_inputs();
+        } else if (std::strcmp(iface, wp_cursor_shape_manager_v1_interface.name) == 0) {
+            app->shape_name = name;
         } else if (std::strcmp(iface, wl_output_interface.name) == 0) {
             auto out = std::make_unique<Output>();
             out->app = app;
@@ -1243,8 +1681,16 @@ static const wl_registry_listener kRegistryListener = {
     },
     [](void *data, wl_registry *, uint32_t name) {
         auto *app = static_cast<App *>(data);
+        if (name == app->seat_name) {
+            app->release_seat();
+            app->seat_name = 0;
+        }
+        if (name == app->shape_name)
+            app->shape_name = 0;
         for (auto it = app->outputs.begin(); it != app->outputs.end(); ++it) {
             if ((*it)->registry_name == name) {
+                if (app->focus == (*it)->surface)
+                    app->focus = nullptr;
                 app->outputs.erase(it);
                 app->schedule();
                 break;
@@ -1395,6 +1841,8 @@ int main(int, char **argv) {
             if (fd == app.anim_tfd) {
                 drain_timerfd(app.anim_tfd);
                 if (app.animating) {
+                    if (app.cfg.effects.any())
+                        app.animate_effects();
                     bool rendered = false;
                     for (auto &o : app.outputs) {
                         if (app.output_exposed(*o))
@@ -1402,7 +1850,22 @@ int main(int, char **argv) {
                     }
                     if (rendered)
                         wl_display_flush(app.display);
+                } else {
+                    // Last visible lock frame expired over a fullscreen app.
+                    app.music.reset();
                 }
+            } else if (fd == app.local.timer || fd == app.local.fetch.fd) {
+                if (fd == app.local.timer)
+                    drain_timerfd(fd);
+                else
+                    app.local.finish();
+                auto previous = app.cfg.weather.mode;
+                app.local.sync(app.epfd, app.cfg, app.animating);
+                if (previous != app.cfg.weather.mode)
+                    app.redraw_all();
+                app.publish_lock();
+            } else if (fd == app.lock_fd) {
+                app.lock_frame();
             } else if (fd == app.inotify_fd) {
                 alignas(inotify_event) char ibuf[4096];
                 bool trigger = false;
@@ -1480,6 +1943,8 @@ int main(int, char **argv) {
         }
     }
 
+    app.release_seat();
+    app.setup_lock_socket(false, app.runtime_dir + "/koi-pond");
     app.outputs.clear();
     app.vk_ctx.destroy();
     if (app.udev_mon)

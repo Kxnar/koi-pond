@@ -91,7 +91,7 @@ class Surface(Gtk.Window):
             self.canvas = Canvas(*size)
             self.drawn = None
         if self.drawn != self.scene.frame:
-            self.canvas.render(self.scene.elapsed, self.scene.colors)
+            self.canvas.render(self.scene.elapsed, self.scene.colors, self.scene.cfg['weather'])
             self.drawn = self.scene.frame
         cr.set_source_surface(self.canvas.image)
         cr.paint()

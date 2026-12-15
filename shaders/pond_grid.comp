@@ -101,7 +101,7 @@ void main() {
 
     // Lilies are drawn last on top of water and fish; early exit if covered by a lily cell.
     uint lily_cell = lily_grid[idx];
-    if (lily_cell != 0u) {
+    if (lily_cell != 0u && (lily_cell & 0x80000000u) == 0u) {
         cell_grid[idx] = lily_cell;
         return;
     }
@@ -135,6 +135,10 @@ void main() {
             cell = ink(c, 1u, f * (0.56 + 0.27 * sin(phase + v * 0.4)));
         }
     }
+
+    // Weather shares the lily grid but sits below interactive rings and fish.
+    if (lily_cell != 0u)
+        cell = lily_cell & 0x7fffffffu;
 
     // 2. Water rings
     for (int i = 0; i < 4; i++) {

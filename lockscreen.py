@@ -20,6 +20,9 @@ def publish(scene):
     speed = scene.cfg['speed'] if moving else 0
     state = f'{scene.elapsed} {time.monotonic()} {speed}\n'
     state += ' '.join(f'{value:06x}' for value in scene.colors)
+    weather = scene.cfg['weather']
+    if weather['mode'] != 'clear':
+        state += f"\nweather {weather['mode']} {weather['density']}"
     replace(runtime/'lock.state', state.encode())
 
     # A lock that starts on battery or paused needs no periodic commands.
@@ -30,7 +33,7 @@ def publish(scene):
         cr.set_source_rgb(*(((scene.colors[0] >> i) & 255)/255 for i in (16, 8, 0)))
         cr.paint()
     else:
-        image = Canvas(1920, 1080).render(scene.elapsed, scene.colors)
+        image = Canvas(1920, 1080).render(scene.elapsed, scene.colors, weather)
     with NamedTemporaryFile('wb', dir=runtime, delete=False) as tmp:
         image.write_to_png(tmp)
     Path(tmp.name).replace(runtime/'still.png')

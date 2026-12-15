@@ -1,5 +1,5 @@
 // Two-pass Vulkan renderer for Koi Pond (compute cell-grid + fullscreen glyph blit).
-// Keeps CPU work per frame to ~0.015 ms (only 3 fish spines + 5.4 KB UBO upload).
+// Clear weather only needs 3 fish spines and a 5.4 KB frame upload.
 #pragma once
 
 #include "vk_min.h"
@@ -403,6 +403,7 @@ struct VkOutput {
 
     std::array<uint32_t, 18> uploaded_pal{};
     bool pal_uploaded = false;
+    bool weather_uploaded = false;
     bool cmds_recorded = false;
 
     template <class PondT>
@@ -848,17 +849,24 @@ struct VkOutput {
             return false;
         vkWaitForFences(ctx->device, 1, &in_flight, VK_TRUE, ~0ULL);
 
-        // Update static lily buffer and pre-recorded command buffers only when palette changes
-        if (!pal_uploaded || std::memcmp(uploaded_pal.data(), colors, 18 * 4) != 0) {
+        // Reuse the mapped lily grid. ASCII leaves the high bit free to flag
+        // marks on the water, below the fish. Clear it once on switching off.
+        pond.setPalette(colors);
+        colors = pond.pal;
+        bool weather = pond.weather.mode != Weather::Clear;
+        if (weather || weather_uploaded || !pal_uploaded || std::memcmp(uploaded_pal.data(), colors, 18 * 4) != 0) {
             bool water_changed = !cmds_recorded || (uploaded_pal[0] != colors[0]);
             std::memcpy(uploaded_pal.data(), colors, 18 * 4);
-            pond.pal = colors;
             pond.resolveLilies();
             auto *lgrid = static_cast<uint32_t *>(lily_buf.mapped);
             std::memset(lgrid, 0, size_t(pond.cols) * size_t(pond.rows) * sizeof(uint32_t));
+            pond.weather.draw(t, pond.cols, pond.rows, colors, [&](int idx, Cell cell) {
+                lgrid[idx] = 0x80000000u | (uint32_t(cell.ch) << 24u) | cell.rgb;
+            });
             for (const auto &lc : pond.lily_cells)
                 lgrid[lc.idx] = (uint32_t(uint8_t(lc.cell.ch)) << 24u) | lc.cell.rgb;
             pal_uploaded = true;
+            weather_uploaded = weather;
             if (water_changed)
                 record_draw_cmds(pond, colors[0]);
         }
@@ -884,13 +892,10 @@ struct VkOutput {
         f->unit = float(pond.unit);
         f->t = float(t);
         std::memcpy(f->pal, colors, 18 * sizeof(uint32_t));
+        if (pond.effects)
+            f->pal[Glint] = pond.ringColor(colors);
 
         auto fract_d = [](double x) { return x - std::floor(x); };
-        auto hash_d = [](int x, int y) {
-            uint32_t v = uint32_t(x) * 0x8da6b343u + uint32_t(y) * 0xd8163841u;
-            v = (v ^ (v >> 16)) * 0x7feb352du;
-            return (v ^ (v >> 15)) * (1.0 / 4294967296.);
-        };
         for (int i = 0; i < 31; i++) {
             const auto &wc = pond.waves[i];
             f->wave_data[i][0] = float(pond.w * fract_d(wc.x0 + t * wc.vx));
@@ -899,62 +904,21 @@ struct VkOutput {
             f->wave_data[i][3] = float(t * .52 + wc.phase0);
         }
         for (int i = 0; i < 4; i++) {
-            double a = t * (1.0 / 9.0) + i * .25, k = fract_d(a);
-            if (k > .45) {
-                f->ring_data[i][3] = 0.0f;
-            } else {
-                int seed = i + int(a) * 4;
-                f->ring_data[i][0] = float((.08 + .84 * hash_d(seed, 23)) * pond.w);
-                f->ring_data[i][1] = float((.08 + .84 * hash_d(seed, 27)) * pond.h);
-                f->ring_data[i][2] = float((11 + 240 * k) * pond.unit);
-                f->ring_data[i][3] = float((1.0 - k / .45) * .8);
-            }
+            auto ring = pond.waterRing(i, t);
+            f->ring_data[i][0] = float(ring.centre.x);
+            f->ring_data[i][1] = float(ring.centre.y);
+            f->ring_data[i][2] = float(ring.radius);
+            f->ring_data[i][3] = float(ring.light);
         }
 
-        // 3 fish in draw order: (id=2, 385), (id=1, 425), (id=0, 518)
-        static constexpr int fish_ids[3] = {2, 1, 0};
-        static constexpr double fish_sizes[3] = {385.0, 425.0, 518.0};
-        static constexpr int offsets[3][16] = {
-            {0, -210, -190, -120, -40, 110, 180, 10, -190, -280, -180, -40, 90, 200, 200, 110},
-            {0, 210, 220, 160, 110, 140, 140, 150, 120, 130, 150, 150, 120, 70, 90, 110},
-            {0, 30, -10, -120, -240, -350, -270, -190, -80, 30, 120, -20, -160, -210, -220, -160}};
         for (int fi = 0; fi < 3; fi++) {
-            int id = fish_ids[fi];
-            double L = fish_sizes[fi] * pond.unit;
-            const auto &path = pond.paths[id];
-            double beat = t * (2.85 + id * .38) + id * 1.76;
-            double phase = fract_d(t * (1.0 / 68.)) * 16;
-            int iphase = int(phase);
-            auto pace = [&](int i) { return offsets[id][(iphase + i + 16) & 15]; };
-            double pf = fract_d(phase);
-            double a = pace(-1), b = pace(0), c = pace(1), d = pace(2);
-            double drift = b + .5 * pf *
-                                   ((c - a) + pf * (2 * a - 5 * b + 4 * c - d +
-                                                    pf * (3 * b - 3 * c + d - a)));
-            double s = path.samples.size() * phase * (1.0 / 16.0) * (id ? 2 : 1) +
-                       pond.unit * (drift + 12 * std::sin(.7 * t) + 6 * std::sin(beat * .5));
+            int id = 2 - fi;
+            double L = sizes[id] * pond.unit;
+            double beat = pond.tailBeat(id, t);
             double depth = .91 + .085 * std::sin(t * .66 + id * 2.);
-
-            constexpr int count = 38;
-            double sx[count + 1], sy[count + 1], dx[count + 1], dy[count + 1];
-            auto p0 = path.at(s);
-            sx[0] = p0.x;
-            sy[0] = p0.y;
-            double seg_len = L * .758 / count;
-            for (int i = 1; i <= count; i++) {
-                double u = (i - .5) / count;
-                double sa = s - L * .758 * u;
-                auto dp = path.at(sa - 3) - path.at(sa + 3);
-                double sway = (.03 + .48 * u * u) * std::sin(beat - u * 5.7);
-                double cs = std::cos(sway), sn = std::sin(sway);
-                double rx = dp.x * cs - dp.y * sn;
-                double ry = dp.y * cs + dp.x * sn;
-                double inv_len = 1.0 / std::sqrt(rx * rx + ry * ry);
-                dx[i] = rx * inv_len;
-                dy[i] = ry * inv_len;
-                sx[i] = sx[i - 1] + dx[i] * seg_len;
-                sy[i] = sy[i - 1] + dy[i] * seg_len;
-            }
+            constexpr int count = PondT::spine_count;
+            Vec spine[count + 1], dir[count + 1];
+            pond.template buildSpine<true>(id, t, beat, L, spine, dir);
 
             GpuFish &gf = f->fishes[fi];
             gf.L = float(L);
@@ -994,40 +958,40 @@ struct VkOutput {
             for (double side : {-1., 1.}) {
                 for (int k : {12, 25}) {
                     double fk = (k == 12) ? 1.0 : .66;
-                    double nx = -dy[k] * side, ny = dx[k] * side;
-                    double rx = sx[k] + nx * (L * .064 * fk);
-                    double ry = sy[k] + ny * (L * .064 * fk);
+                    double nx = -dir[k].y * side, ny = dir[k].x * side;
+                    double rx = spine[k].x + nx * (L * .064 * fk);
+                    double ry = spine[k].y + ny * (L * .064 * fk);
                     double ang = .79 + .19 * std::sin(beat + side * .6 + k * .4);
                     double cs = std::cos(ang), sn = std::sin(ang);
-                    set_fin(rx, ry, dx[k] * cs + nx * sn, dy[k] * cs + ny * sn, L * .154 * fk,
+                    set_fin(rx, ry, dir[k].x * cs + nx * sn, dir[k].y * cs + ny * sn, L * .154 * fk,
                             L * .048 * fk, -.24 * side, -.69 * side, .71 * depth, false);
                 }
             }
-            set_fin(sx[count] - dx[count] * (L * .012), sy[count] - dy[count] * (L * .012),
-                    dx[count], dy[count], L * .265, L * .098, .48 * std::sin(beat - 5.6),
+            set_fin(spine[count].x - dir[count].x * (L * .012), spine[count].y - dir[count].y * (L * .012),
+                    dir[count].x, dir[count].y, L * .265, L * .098, .48 * std::sin(beat - 5.6),
                     1.02 * std::sin(beat - 7.4), .93 * depth, true);
 
             double radius = .118 * L;
             double half_seg = L * .379 / count;
             for (int i = 1; i <= count; i++) {
-                double mx = (sx[i] + sx[i - 1]) * .5;
-                double my = (sy[i] + sy[i - 1]) * .5;
+                double mx = (spine[i].x + spine[i - 1].x) * .5;
+                double my = (spine[i].y + spine[i - 1].y) * .5;
                 double sr = std::min(radius, L * pond.seg_max_half[i] * 1.12 + half_seg +
                                                  std::max(pond.cw, pond.ch));
                 gf.spine_mid_dir[i - 1][0] = float(mx);
                 gf.spine_mid_dir[i - 1][1] = float(my);
-                gf.spine_mid_dir[i - 1][2] = float(dx[i]);
-                gf.spine_mid_dir[i - 1][3] = float(dy[i]);
+                gf.spine_mid_dir[i - 1][2] = float(dir[i].x);
+                gf.spine_mid_dir[i - 1][3] = float(dir[i].y);
                 gf.seg_r[i - 1][0] = float(sr);
                 gf.seg_r[i - 1][1] = float(sr * sr);
                 expand(mx, my, sr, sr);
             }
 
             // Eyes
-            double ex0 = sx[4] + (-dy[4]) * (L * .059 * -1.0);
-            double ey0 = sy[4] + (dx[4]) * (L * .059 * -1.0);
-            double ex1 = sx[4] + (-dy[4]) * (L * .059 * 1.0);
-            double ey1 = sy[4] + (dx[4]) * (L * .059 * 1.0);
+            double ex0 = spine[4].x + (-dir[4].y) * (L * .059 * -1.0);
+            double ey0 = spine[4].y + (dir[4].x) * (L * .059 * -1.0);
+            double ex1 = spine[4].x + (-dir[4].y) * (L * .059 * 1.0);
+            double ey1 = spine[4].y + (dir[4].x) * (L * .059 * 1.0);
             gf.eyes[0] = int(ex0 / pond.cw);
             gf.eyes[1] = int(ey0 / pond.ch);
             gf.eyes[2] = int(ex1 / pond.cw);
@@ -1109,6 +1073,7 @@ struct VkOutput {
         img_avail = render_done = VK_NULL_HANDLE;
         in_flight = VK_NULL_HANDLE;
         pal_uploaded = false;
+        weather_uploaded = false;
         cmds_recorded = false;
     }
 

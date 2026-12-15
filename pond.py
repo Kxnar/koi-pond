@@ -13,6 +13,8 @@ Colors = ct.c_uint32 * len(ROLES)
 lib = ct.CDLL(str(Path(__file__).with_name('libpond.so')))
 lib.pond_new.argtypes = (ct.c_int, ct.c_int)
 lib.pond_new.restype = ct.c_void_p
+lib.pond_weather.argtypes = (ct.c_void_p, ct.c_char_p, ct.c_double)
+lib.pond_weather.restype = None
 lib.pond_render.argtypes = (ct.c_void_p, ct.c_double, Colors, ct.c_void_p)
 lib.pond_free.argtypes = (ct.c_void_p,)
 lib.pond_render.restype = lib.pond_free.restype = None
@@ -29,6 +31,12 @@ def read_config():
         raise ValueError('Expected auto, reference or desktop')
     if type(cfg['animate']) is not bool or not 1 <= cfg['fps'] <= 60 or not .05 <= cfg['speed'] <= 5:
         raise ValueError('Expected animate true/false, fps 1–60, speed 0.05–5')
+    weather = cfg.setdefault('weather', {})
+    if weather.setdefault('mode', 'clear') not in ('auto', 'nearby', 'clear', 'rain', 'snow', 'breeze'):
+        raise ValueError('Expected auto, nearby, clear, rain, snow or breeze')
+    density = weather.setdefault('density', 1.)
+    if type(density) not in (int, float) or not .25 <= density <= 2:
+        raise ValueError('Expected weather density 0.25–2')
     rgb = {}
     for role in ROLES:
         name, *amount = cfg.get('overrides', {}).get(role, cfg[preset][role]).split()
@@ -54,7 +62,9 @@ class Canvas:
         self.image = cairo.ImageSurface.create_for_data(self.pixels, cairo.FORMAT_RGB24, width, height)
         self.handle = lib.pond_new(width, height)
 
-    def render(self, t, colors):
+    def render(self, t, colors, weather=None):
+        weather = weather or {}
+        lib.pond_weather(self.handle, weather.get('mode', 'clear').encode(), weather.get('density', 1.))
         self.image.flush()
         lib.pond_render(self.handle, t, colors, self.pixels)
         self.image.mark_dirty()

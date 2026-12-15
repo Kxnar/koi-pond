@@ -50,3 +50,38 @@ honey = "accent 0.85"
 fin = "fg_muted 0.77"
 silk = "fg_muted"
 eye = "bg"
+
+# Optional on both the desktop and Hyprlock. All times are in seconds.
+# Distances and speeds scale with the display (pixels at 1920×1080).
+[follow]
+enabled = false
+speed = 380       # 60–1000 pixels/s
+spread = 145      # 30–400 pixels around the cursor
+linger = 3.0      # 0.2–60 seconds after the last movement
+
+[chase]
+enabled = false
+interval = 35     # 2–600 seconds between starts
+duration = 8      # 1–60 seconds, capped at interval
+speed = 420       # 60–1000 pixels/s
+gap = 65          # 0–400 pixels behind the leader's tail
+
+[click]
+enabled = false
+radius = 260      # 40–700 pixels
+duration = 1.8    # 0.2–8 seconds
+intensity = 1.5   # 0.1–4 brightness
+cooldown = 0.06   # 0–5 seconds between clicks
+
+[music]
+enabled = false   # Default audio output only. Includes non-music sounds.
+sensitivity = 1.0 # 0.1–10, raise for subtler attacks
+cooldown = 0.18   # 0.1–5 seconds between beats
+radius = 265
+duration = 1.0
+intensity = 1.25
+
+[weather]
+mode = "clear"   # clear, rain, snow, breeze, auto (city) or nearby (IP estimate)
+city = ""        # For auto, enter a town and optional country code, e.g. "Paris, FR"
+density = 1.0    # 0.25–2.0 times the usual number of drops, flakes or leaves

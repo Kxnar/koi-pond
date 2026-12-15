@@ -2,6 +2,7 @@
 #define KOI_EMBEDDED
 #include <png.h>
 #include "pond.cpp"
+#include "lock_effects.hpp"
 #include <cstdio>
 #include <ctime>
 #include <dirent.h>
@@ -120,7 +121,50 @@ static bool firstFrame(Pond &pond, double t, const uint32_t *colors, const std::
     return false;
 }
 
+// A wallpaper cannot receive Wayland input through a lock surface. Hyprlock
+// provides an onclick command but no coordinates. Ask Hyprland only while
+// an opted-in label needs a position, never for a key or a screen sample.
+static bool cursorPosition(const char *runtime, LockRequest &req) {
+    const char *sig = getenv("HYPRLAND_INSTANCE_SIGNATURE");
+    sockaddr_un addr{};
+    if (!sig || !socketAddress(addr, std::string(runtime) + "/hypr/" + sig + "/.socket.sock"))
+        return false;
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0)
+        return false;
+    pollfd wait{fd, POLLIN, 0};
+    char reply[64]{};
+    constexpr char cmd[] = "/cursorpos";
+    bool ok = connect(fd, reinterpret_cast<sockaddr *>(&addr), sizeof addr) == 0 &&
+              send(fd, cmd, sizeof(cmd) - 1, MSG_NOSIGNAL) == sizeof(cmd) - 1 &&
+              poll(&wait, 1, 8) > 0 && recv(fd, reply, sizeof(reply) - 1, 0) > 0 &&
+              sscanf(reply, "%d, %d", &req.x, &req.y) == 2;
+    close(fd);
+    return ok;
+}
+
+// A missing or busy pond daemon must never hold up the locker. Render
+// ordinary routes if a geometry snapshot isn't immediately available.
+static bool requestEffects(const std::string &dir, const LockRequest &req, EffectFrame &frame) {
+    sockaddr_un addr{}, local{};
+    if (!socketAddress(addr, dir + "/effects.sock"))
+        return false;
+    int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0)
+        return false;
+    local.sun_family = AF_UNIX;
+    pollfd wait{fd, POLLIN, 0};
+    bool ok = bind(fd, reinterpret_cast<sockaddr *>(&local), sizeof(sa_family_t)) == 0 &&
+              connect(fd, reinterpret_cast<sockaddr *>(&addr), sizeof addr) == 0 &&
+              send(fd, &req, sizeof req, MSG_NOSIGNAL) == sizeof req;
+    if (ok && req.kind != LockRequest::Click)
+        ok = poll(&wait, 1, 12) > 0 && recv(fd, &frame, sizeof frame, 0) == sizeof frame;
+    close(fd);
+    return ok;
+}
+
 int main(int argc, char **argv) {
+    const bool click = argc == 2 && !std::strcmp(argv[1], "--click");
     const bool preload = argc == 2 && !std::strcmp(argv[1], "--first-frame");
     const char *runtime = getenv("XDG_RUNTIME_DIR");
     if (!runtime)
@@ -141,7 +185,17 @@ int main(int argc, char **argv) {
             return 1;
         }
     }
+    int follow = 0, clicks = 0;
+    bool effects = fscanf(state, " fx %d %d", &follow, &clicks) == 2;
+    Weather weather;
+    char mode[16];
+    double density;
+    if (fscanf(state, " weather %15s %lf", mode, &density) == 2 && density >= .25 && density <= 2 &&
+        weather.setMode(mode))
+        weather.density = density;
     fclose(state);
+    if (click && (!effects || !clicks || speed == 0))
+        return 0;
     // Avoid composing a full text layer while all panels are asleep or the
     // still image is in use. The surrounding tag preserves a blank glyph.
     if (preload && speed == 0)
@@ -161,7 +215,20 @@ int main(int argc, char **argv) {
     double t = elapsed + (age + (preload ? startupSeconds : 0.0)) * speed;
     if (!std::isfinite(t) || t < 0 || t > 1e10)
         return 1;
+    EffectFrame frame;
+    if (effects && speed > 0) {
+        LockRequest req{click ? LockRequest::Click : (preload ? LockRequest::Preload : LockRequest::Frame),
+                        false, 0, 0};
+        if (click || (!preload && follow))
+            req.hasPoint = cursorPosition(runtime, req);
+        effects = requestEffects(rt_dir, req, frame);
+        if (click)
+            return 0;
+    }
     Pond pond(1920, 1080, false, false);
+    pond.weather = weather;
+    if (effects && speed > 0)
+        pond.effects = &frame;
     std::string cache_path = rt_dir + "/lock-cache-1920x1080.bin";
     bool loaded_cache = false;
     if (FILE *rf = fopen(cache_path.c_str(), "rb")) {
