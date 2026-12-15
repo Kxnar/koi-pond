@@ -9,17 +9,7 @@ import pyudev
 import cairo
 from fullscreen import Fullscreen
 from lockscreen import publish
-from pond import SETTINGS, THEMES, Canvas, read_config
-
-
-def plugged_in():
-    for path in Path('/sys/class/power_supply').glob('*/online'):
-        try:
-            if (path.parent/'type').read_text().strip() == 'Mains' and path.read_text().strip() == '1':
-                return True
-        except OSError:
-            continue
-    return False
+from pond import SETTINGS, THEMES, Canvas, read_config, plugged_in
 
 
 def watch_power(callback):
@@ -143,6 +133,8 @@ class Wallpaper:
             self.update_lock()
 
     def update_lock(self):
+        if not self.cfg.get("hyprlock", True):
+            return
         try:
             publish(self)
         except (OSError, KeyError, cairo.Error) as error:

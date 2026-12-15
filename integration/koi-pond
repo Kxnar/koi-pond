@@ -1,2 +1,4 @@
 #!/bin/sh
-exec /usr/bin/python3 "$HOME/.local/src/koi-pond/koi.py" "$@"
+set -eu
+dir=$(dirname "$(readlink -f "$0")")
+exec python3 -B "$dir/koi.py" "$@"

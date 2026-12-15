@@ -18,11 +18,37 @@ lib.pond_free.argtypes = (ct.c_void_p,)
 lib.pond_render.restype = lib.pond_free.restype = None
 
 
+def plugged_in():
+    supplies = Path(os.environ.get('KOI_POWER_SUPPLY_DIR', '/sys/class/power_supply'))
+    for path in supplies.glob('*/type'):
+        try:
+            if path.read_text().strip() != 'Battery':
+                continue
+            scope = path.parent / 'scope'
+            if scope.exists() and scope.read_text().strip() == 'Device':
+                continue
+            if (path.parent / 'status').read_text().strip() == 'Discharging':
+                return False
+        except OSError:
+            continue
+    return True
+
+
+def desktop_palette():
+    try:
+        theme = (THEMES/'current').read_text().strip()
+        colors = tomllib.loads((THEMES/'palettes'/f'{theme}.toml').read_text())['colors']
+        return theme, colors
+    except (OSError, ValueError, KeyError):
+        return 'Original', {}
+
+
 def read_config():
     cfg = tomllib.loads(SETTINGS.read_text())
-    theme = (THEMES/'current').read_text().strip()
-    desktop = tomllib.loads((THEMES/'palettes'/f'{theme}.toml').read_text())['colors']
     preset = cfg['palette']
+    theme, desktop = desktop_palette() if preset != 'reference' else ('Original', {})
+    if not desktop and preset in ('auto', 'desktop'):
+        preset = 'reference'
     if preset == 'auto':
         preset = 'reference' if theme == 'caelus' else 'desktop'
     if preset not in ('reference', 'desktop'):

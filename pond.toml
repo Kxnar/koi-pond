@@ -2,9 +2,10 @@
 animate = true
 fps = 30
 speed = 1.0
-# auto uses the reference colours on Caelus and follows other desktop themes.
-# "reference" keeps the original pond, "desktop" always uses desktop colours.
-palette = "desktop"
+# Set to true to generate an optional Hyprlock snippet.
+hyprlock = false
+# Use "desktop" to follow a compatible desktop-theme palette.
+palette = "reference"
 
 # Any colour below can also be set here to override every preset.
 # Use a hex value or a role in the current desktop palette, e.g. gold = "accent".
