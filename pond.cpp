@@ -2,7 +2,8 @@
 #include <algorithm>
 #include <array>
 #ifndef KOI_TEXT_ONLY
-#include <cairo.h>
+#include "glyph_atlas.hpp"
+#include <dlfcn.h>
 #endif
 #include <cmath>
 #include <cstdint>
@@ -57,6 +58,11 @@ struct Vec {
     double length() const { return std::sqrt(x * x + y * y); }
     double dot(Vec b) const { return x * b.x + y * b.y; }
 };
+struct VecF {
+    float x, y;
+    operator Vec() const { return {x, y}; }
+    Vec operator-(Vec b) const { return {x - b.x, y - b.y}; }
+};
 inline double clamp(double x) {
     return x < 0. ? 0. : (x > 1. ? 1. : x);
 }
@@ -87,15 +93,15 @@ inline char stroke(Vec d) {
 
 // Tabulate distance along a smooth closed path so that short bends don't stall the fish.
 struct Route {
-    std::vector<Vec> samples;
+    std::vector<VecF> samples;
     Route() = default;
     Route(std::vector<Vec> p, double w, double h) {
-        samples.reserve(int((w + h) * 2.5));
+        samples.reserve(size_t((w + h) * 2.2));
         for (auto &v : p)
             v = {w * v.x, h * v.y};
         int n = p.size();
         Vec prev = p[0];
-        samples.push_back(prev);
+        samples.push_back({float(prev.x), float(prev.y)});
         double next = 1;
         for (int i = 0; i < n; i++) {
             auto a = p[(i + n - 1) % n], b = p[i], c = p[(i + 1) % n], d = p[(i + 2) % n];
@@ -109,13 +115,16 @@ struct Route {
                 double dist = delta.length();
                 if (dist > 0) {
                     double inv_dist = 1.0 / dist;
-                    for (; next <= dist; next++)
-                        samples.push_back(prev + delta * (next * inv_dist));
+                    for (; next <= dist; next++) {
+                        Vec q = prev + delta * (next * inv_dist);
+                        samples.push_back({float(q.x), float(q.y)});
+                    }
                 }
                 next -= dist;
                 prev = pos;
             }
         }
+        samples.shrink_to_fit();
     }
     inline Vec at(double s) const {
         int n = int(samples.size());
@@ -125,7 +134,8 @@ struct Route {
             i = 0;
         int j = (i + 1 == n) ? 0 : i + 1;
         double f = a - i;
-        return samples[i] + (samples[j] - samples[i]) * f;
+        Vec p0 = samples[i], p1 = samples[j];
+        return p0 + (p1 - p0) * f;
     }
 };
 
@@ -150,11 +160,17 @@ enum Ink {
     Eye
 };
 struct Cell {
-    uint32_t rgb = 0;
-    char ch = 0;
-    bool operator==(Cell b) const { return ch == b.ch && rgb == b.rgb; }
-    bool operator!=(Cell b) const { return ch != b.ch || rgb != b.rgb; }
+    uint32_t rgb : 24;
+    char ch : 8;
+    inline uint32_t bits() const {
+        uint32_t v;
+        std::memcpy(&v, this, 4);
+        return v;
+    }
+    bool operator==(Cell b) const { return bits() == b.bits(); }
+    bool operator!=(Cell b) const { return bits() != b.bits(); }
 };
+static_assert(sizeof(Cell) == 4, "Cell must pack into 4 bytes");
 } // namespace
 
 #include "weather.hpp"
@@ -192,12 +208,10 @@ struct Pond {
     double unit;
     const uint32_t *pal = nullptr;
     std::vector<Cell> grid, previous;
-    struct Glyph {
-        std::vector<uint16_t> tmask; // pre-mapped 0..256 alpha weight
-        int y_min = 0;
-        int y_max = -1;
-    };
-    std::array<Glyph, 128> glyphs;
+    const uint8_t *glyph_data = nullptr;
+    std::vector<uint8_t> glyph_buf;
+    std::array<int8_t, 128> glyph_ymin{};
+    std::array<int8_t, 128> glyph_ymax{};
     std::vector<Route> paths;
     uint32_t old_water = ~0u;
 
@@ -207,16 +221,18 @@ struct Pond {
     std::array<WaveConst, 31> waves{};
 
     struct LilySpec {
-        int idx;
-        uint16_t t256;
+        uint32_t idx;
+        uint8_t t255;
         uint8_t role_a;
         uint8_t role_b;
         char ch;
     };
+    static_assert(sizeof(LilySpec) == 8, "LilySpec must pack into 8 bytes");
     struct LilyCell {
         int idx;
         Cell cell;
     };
+    static_assert(sizeof(LilyCell) == 8, "LilyCell must pack into 8 bytes");
     std::vector<LilySpec> lily_specs;
     std::vector<LilyCell> lily_cells;
     std::array<uint32_t, Eye + 1> lily_pal{};
@@ -230,9 +246,34 @@ struct Pond {
     std::vector<Sample> samples_buf;
 
     static constexpr int spine_count = segments;
-    std::array<double, spine_count + 1> seg_max_half{};
-    std::array<float, 257> fin_env_lut{};
-    std::array<float, 513> body_half_lut{};
+    struct SharedLUT {
+        std::array<double, spine_count + 1> seg_max_half{};
+        std::array<float, 257> fin_env{};
+        std::array<float, 513> body_half{};
+        SharedLUT() {
+            auto bh = [](double u) {
+                double q = 1.0 - std::min(u / .315, 1.0);
+                return .104 * std::sqrt(1.0 - q * q) *
+                       (.17 + .83 * (.5 + .5 * cos(pi * clamp((u - .29) / .71))));
+            };
+            for (int i = 0; i <= 512; i++)
+                body_half[i] = float(bh(i / 512.0));
+            for (int i = 0; i <= 256; i++) {
+                double u = i / 256.0 * 1.02;
+                fin_env[i] = float(.18 + .83 * sin(std::pow(u, .84) * pi));
+            }
+            for (int i = 1; i <= spine_count; i++) {
+                double u0 = std::max(0.0, (i - 1.5) / spine_count);
+                double u1 = std::min(1.0, (i + 0.5) / spine_count);
+                double um = (i - 0.5) / spine_count;
+                seg_max_half[i] = std::max({bh(u0), bh(um), bh(u1)});
+            }
+        }
+    };
+    static const SharedLUT &lut() {
+        static const SharedLUT s;
+        return s;
+    }
 
     Pond(int width, int height, bool with_lilies = true, bool build_routes = true) : w(width), h(height) {
         unit = std::min(std::min(w, h) / 1080., std::max(w, h) / 1740.);
@@ -240,28 +281,10 @@ struct Pond {
         ch = std::max(5, int(std::round(cw * 1.75)));
         cols = (w + cw - 1) / cw;
         rows = (h + ch - 1) / ch;
-        grid.resize(cols * rows);
         for (int i = 0; i < 31; i++) {
             double span = (58 + hash(i, 5) * 115) * unit;
             waves[i] = {hash(i, 45), .003 * (.45 + hash(i, 9)), h * hash(i, 2), span, 1.0 / span,
                         13.0 * i};
-        }
-        auto body_half = [](double u) {
-            double q = 1.0 - std::min(u / .315, 1.0);
-            return .104 * std::sqrt(1.0 - q * q) *
-                   (.17 + .83 * (.5 + .5 * cos(pi * clamp((u - .29) / .71))));
-        };
-        for (int i = 0; i <= 512; i++)
-            body_half_lut[i] = float(body_half(i / 512.0));
-        for (int i = 0; i <= 256; i++) {
-            double u = i / 256.0 * 1.02;
-            fin_env_lut[i] = float(.18 + .83 * sin(std::pow(u, .84) * pi));
-        }
-        for (int i = 1; i <= spine_count; i++) {
-            double u0 = std::max(0.0, (i - 1.5) / spine_count);
-            double u1 = std::min(1.0, (i + 0.5) / spine_count);
-            double um = (i - 0.5) / spine_count;
-            seg_max_half[i] = std::max({body_half(u0), body_half(um), body_half(u1)});
         }
         if (build_routes)
             prepareRoutes();
@@ -270,50 +293,129 @@ struct Pond {
     }
 
 #ifndef KOI_TEXT_ONLY
+    inline const uint8_t *glyphRow(char c, int y) const {
+        return glyph_data + (size_t(int(c) - 33) * size_t(ch) + size_t(y)) * size_t(cw);
+    }
+
     void prepareGlyphs() {
-        if (!glyphs[33].tmask.empty())
+        if (glyph_data)
             return;
-        auto *s = cairo_image_surface_create(CAIRO_FORMAT_A8, cw, ch);
-        auto *cr = cairo_create(s);
-        cairo_select_font_face(cr, "DejaVu Sans Mono", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-        cairo_set_font_size(cr, cw * 1.61);
-        auto *opts = cairo_font_options_create();
-        cairo_font_options_set_antialias(opts, CAIRO_ANTIALIAS_GRAY);
-        cairo_font_options_set_hint_style(opts, CAIRO_HINT_STYLE_SLIGHT);
-        cairo_set_font_options(cr, opts);
-        cairo_font_options_destroy(opts);
-        for (char c = 33; c < 127; c++) {
-            cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
-            cairo_paint(cr);
-            cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
-            char buf[] = {c, 0};
-            cairo_text_extents_t e;
-            cairo_text_extents(cr, buf, &e);
-            cairo_move_to(cr, (cw - e.x_advance) * .5, std::round(ch * .78));
-            cairo_show_text(cr, buf);
-            cairo_surface_flush(s);
-            auto &g = glyphs[int(c)];
-            g.tmask.resize(cw * ch);
-            g.y_min = ch;
-            g.y_max = -1;
-            for (int y = 0; y < ch; y++) {
-                auto *line = cairo_image_surface_get_data(s) + y * cairo_image_surface_get_stride(s);
-                bool any = false;
-                for (int x = 0; x < cw; x++) {
-                    uint8_t a = line[x];
-                    g.tmask[y * cw + x] = uint16_t(int((a / 255.) * 256));
-                    if (a)
-                        any = true;
+        if (cw == kAtlasW && ch == kAtlasH) {
+            glyph_data = kGlyphAtlas7x12;
+        } else {
+            glyph_buf.assign(94u * size_t(cw) * size_t(ch), 0);
+            bool rendered = false;
+            // Lazily dlopen Cairo only for non-1080p cell sizes, then unload it.
+            if (void *lib = dlopen("libcairo.so.2", RTLD_LAZY | RTLD_LOCAL)) {
+                struct Extents {
+                    double x_bearing, y_bearing, width, height, x_advance, y_advance;
+                };
+                auto surf_create = reinterpret_cast<void *(*)(int, int, int)>(
+                    dlsym(lib, "cairo_image_surface_create"));
+                auto cr_create = reinterpret_cast<void *(*)(void *)>(dlsym(lib, "cairo_create"));
+                auto select_font = reinterpret_cast<void (*)(void *, const char *, int, int)>(
+                    dlsym(lib, "cairo_select_font_face"));
+                auto font_size = reinterpret_cast<void (*)(void *, double)>(
+                    dlsym(lib, "cairo_set_font_size"));
+                auto opts_create = reinterpret_cast<void *(*)()>(dlsym(lib, "cairo_font_options_create"));
+                auto set_aa = reinterpret_cast<void (*)(void *, int)>(
+                    dlsym(lib, "cairo_font_options_set_antialias"));
+                auto set_hint = reinterpret_cast<void (*)(void *, int)>(
+                    dlsym(lib, "cairo_font_options_set_hint_style"));
+                auto cr_set_opts = reinterpret_cast<void (*)(void *, const void *)>(
+                    dlsym(lib, "cairo_set_font_options"));
+                auto opts_destroy = reinterpret_cast<void (*)(void *)>(
+                    dlsym(lib, "cairo_font_options_destroy"));
+                auto set_op = reinterpret_cast<void (*)(void *, int)>(dlsym(lib, "cairo_set_operator"));
+                auto paint = reinterpret_cast<void (*)(void *)>(dlsym(lib, "cairo_paint"));
+                auto extents = reinterpret_cast<void (*)(void *, const char *, Extents *)>(
+                    dlsym(lib, "cairo_text_extents"));
+                auto move_to = reinterpret_cast<void (*)(void *, double, double)>(dlsym(lib, "cairo_move_to"));
+                auto show_text = reinterpret_cast<void (*)(void *, const char *)>(
+                    dlsym(lib, "cairo_show_text"));
+                auto flush = reinterpret_cast<void (*)(void *)>(dlsym(lib, "cairo_surface_flush"));
+                auto get_data = reinterpret_cast<unsigned char *(*)(void *)>(
+                    dlsym(lib, "cairo_image_surface_get_data"));
+                auto get_stride = reinterpret_cast<int (*)(void *)>(
+                    dlsym(lib, "cairo_image_surface_get_stride"));
+                auto cr_destroy = reinterpret_cast<void (*)(void *)>(dlsym(lib, "cairo_destroy"));
+                auto surf_destroy = reinterpret_cast<void (*)(void *)>(dlsym(lib, "cairo_surface_destroy"));
+                if (surf_create && cr_create && select_font && font_size && opts_create && set_aa &&
+                    set_hint && cr_set_opts && opts_destroy && set_op && paint && extents && move_to &&
+                    show_text && flush && get_data && get_stride && cr_destroy && surf_destroy) {
+                    void *s = surf_create(2 /* CAIRO_FORMAT_A8 */, cw, ch);
+                    void *cr = cr_create(s);
+                    select_font(cr, "DejaVu Sans Mono", 0 /* NORMAL */, 1 /* BOLD */);
+                    font_size(cr, cw * 1.61);
+                    void *opts = opts_create();
+                    set_aa(opts, 2 /* GRAY */);
+                    set_hint(opts, 2 /* SLIGHT */);
+                    cr_set_opts(cr, opts);
+                    opts_destroy(opts);
+                    int stride = get_stride(s);
+                    unsigned char *data = get_data(s);
+                    for (int c = 33; c < 127; c++) {
+                        set_op(cr, 0 /* CLEAR */);
+                        paint(cr);
+                        set_op(cr, 2 /* OVER */);
+                        char buf[] = {char(c), 0};
+                        Extents e{};
+                        extents(cr, buf, &e);
+                        move_to(cr, (cw - e.x_advance) * .5, std::round(ch * .78));
+                        show_text(cr, buf);
+                        flush(s);
+                        uint8_t *dst = glyph_buf.data() + size_t(c - 33) * size_t(cw * ch);
+                        for (int y = 0; y < ch; y++)
+                            std::memcpy(dst + size_t(y) * size_t(cw), data + y * stride, size_t(cw));
+                    }
+                    cr_destroy(cr);
+                    surf_destroy(s);
+                    rendered = true;
                 }
-                if (any) {
-                    if (y < g.y_min)
-                        g.y_min = y;
-                    g.y_max = y;
+                dlclose(lib);
+            }
+            if (!rendered) {
+                // Bilinear resample from baked 7x12 atlas if Cairo isn't installed.
+                for (int c = 33; c < 127; c++) {
+                    const uint8_t *src = kGlyphAtlas7x12 + size_t(c - 33) * size_t(kAtlasW * kAtlasH);
+                    uint8_t *dst = glyph_buf.data() + size_t(c - 33) * size_t(cw * ch);
+                    for (int y = 0; y < ch; y++) {
+                        double sy = (y + .5) * kAtlasH / ch - .5;
+                        int y0 = std::clamp(int(std::floor(sy)), 0, kAtlasH - 1);
+                        int y1 = std::min(kAtlasH - 1, y0 + 1);
+                        double fy = std::clamp(sy - y0, 0., 1.);
+                        for (int x = 0; x < cw; x++) {
+                            double sx = (x + .5) * kAtlasW / cw - .5;
+                            int x0 = std::clamp(int(std::floor(sx)), 0, kAtlasW - 1);
+                            int x1 = std::min(kAtlasW - 1, x0 + 1);
+                            double fx = std::clamp(sx - x0, 0., 1.);
+                            double top = src[y0 * kAtlasW + x0] * (1 - fx) + src[y0 * kAtlasW + x1] * fx;
+                            double bot = src[y1 * kAtlasW + x0] * (1 - fx) + src[y1 * kAtlasW + x1] * fx;
+                            dst[y * cw + x] = uint8_t(std::lround(top * (1 - fy) + bot * fy));
+                        }
+                    }
                 }
             }
+            glyph_data = glyph_buf.data();
         }
-        cairo_destroy(cr);
-        cairo_surface_destroy(s);
+        glyph_ymin.fill(int8_t(std::min(127, ch)));
+        glyph_ymax.fill(-1);
+        for (int c = 33; c < 127; c++) {
+            int ymin = ch, ymax = -1;
+            for (int y = 0; y < ch; y++) {
+                const uint8_t *row = glyphRow(char(c), y);
+                for (int x = 0; x < cw; x++) {
+                    if (row[x]) {
+                        if (y < ymin)
+                            ymin = y;
+                        ymax = y;
+                        break;
+                    }
+                }
+            }
+            glyph_ymin[c] = int8_t(std::min(127, ymin));
+            glyph_ymax[c] = int8_t(std::min(127, ymax));
+        }
     }
 #endif
 
@@ -402,14 +504,14 @@ struct Pond {
                 double sun = clamp(.53 - p.x * .35 - p.y * .49 + .055 * sin(a * 12));
                 int idx = gy * cols + gx;
                 if (d > 1 - 8 * unit / r || abs(slit) * d < .18 * d + .038)
-                    tmp_grid[idx] = {idx, uint16_t(int(clamp(.57 + .43 * sun) * 256)), Water, Rim, 'o'};
+                    tmp_grid[idx] = {uint32_t(idx), uint8_t(int(clamp(.57 + .43 * sun) * 255)), Water, Rim, 'o'};
                 else if (ridge < 3.5 * unit && d < .93)
-                    tmp_grid[idx] = {idx, uint16_t(int(clamp(.75 + sun * .23) * 256)), Water, Vein,
+                    tmp_grid[idx] = {uint32_t(idx), uint8_t(int(clamp(.75 + sun * .23) * 255)), Water, Vein,
                                      stroke(p)};
                 else {
                     double shade = clamp(sun * .77 + .15 * d + .11 * sin(a * 6 + d * 5));
                     char c = ":;;++**ooOO%"[int(shade * 11)];
-                    tmp_grid[idx] = {idx, uint16_t(int(clamp(shade) * 256)), PadDark, Pad, c};
+                    tmp_grid[idx] = {uint32_t(idx), uint8_t(int(clamp(shade) * 255)), PadDark, Pad, c};
                 }
             }
         }
@@ -430,18 +532,18 @@ struct Pond {
                 double edge = .78 + .19 * cos(6 * a + .5);
                 int idx = gy * cols + gx;
                 if (d < .24)
-                    tmp_grid[idx] = {idx, 256, Water, Pollen, '@'};
+                    tmp_grid[idx] = {uint32_t(idx), 255, Water, Pollen, '@'};
                 else if (d < .57 + .125 * cos(6 * a + pi))
-                    tmp_grid[idx] = {idx, uint16_t(int(clamp(.97 - .2 * p.y) * 256)), Water, Pearl, 'O'};
+                    tmp_grid[idx] = {uint32_t(idx), uint8_t(int(clamp(.97 - .2 * p.y) * 255)), Water, Pearl, 'O'};
                 else if (d < edge + .11)
-                    tmp_grid[idx] = {idx, uint16_t(int(clamp(1.2 - .5 * d - .19 * p.y) * 256)), Water,
+                    tmp_grid[idx] = {uint32_t(idx), uint8_t(int(clamp(1.2 - .5 * d - .19 * p.y) * 255)), Water,
                                      Violet, 'o'};
             }
         }
     }
 
     void prepareLilies() {
-        std::vector<LilySpec> tmp(cols * rows, {-1, 0, 0, 0, 0});
+        std::vector<LilySpec> tmp(cols * rows, {0, 0, 0, 0, 0});
         bakeLily(.457, .146, 122, -1.48, true, tmp);
         bakeLily(.149, .48, 99, -1.32, true, tmp);
         bakeLily(.762, .826, 136, -1.19, false, tmp);
@@ -471,10 +573,11 @@ struct Pond {
         lily_cells.resize(lily_specs.size());
         for (size_t i = 0; i < lily_specs.size(); i++) {
             const auto &s = lily_specs[i];
-            lily_cells[i] = {s.idx, {mix256(pal[s.role_a], pal[s.role_b], s.t256), s.ch}};
+            uint32_t t256 = uint32_t(s.t255) + (uint32_t(s.t255) >> 7);
+            lily_cells[i] = {int(s.idx), {mix256(pal[s.role_a], pal[s.role_b], t256), s.ch}};
             if (snow)
-                lily_cells[i].cell = Weather::snowCap(lily_cells[i].cell, Ink(s.role_b), s.t256 / 256.,
-                                                      s.idx % cols, s.idx / cols, pal);
+                lily_cells[i].cell = Weather::snowCap(lily_cells[i].cell, Ink(s.role_b), s.t255 / 255.,
+                                                      int(s.idx) % cols, int(s.idx) / cols, pal);
         }
         lily_pal_valid = true;
     }
@@ -598,6 +701,7 @@ struct Pond {
             if (tail) {
                 envelope = .15 + 1.04 * fsin(u * 1.39);
             } else {
+                const auto &fin_env_lut = lut().fin_env;
                 double idx = u * (256.0 / 1.02);
                 int ii = int(idx);
                 if (ii >= 256)
@@ -705,6 +809,8 @@ struct Pond {
         // A cell belongs to its closest spine segment. Interpolate in fish space,
         // so the pattern swims with the body instead of crawling across the grid.
         double radius = .118 * L;
+        const auto &seg_max_half = lut().seg_max_half;
+        const auto &body_half_lut = lut().body_half;
         int x0 = cols, y0 = rows, x1 = 0, y1 = 0;
         for (int i = 0; i <= count; i++) {
             double r_i = (i == 0 ? radius : std::min(radius, L * seg_max_half[i] * 1.12 + seg_len));
@@ -814,7 +920,7 @@ struct Pond {
         setPalette(colors);
         if (grid.size() != size_t(cols * rows))
             grid.resize(cols * rows);
-        std::fill(grid.begin(), grid.end(), Cell{});
+        std::memset(grid.data(), 0, grid.size() * sizeof(Cell));
         water(t);
         fish(2, t);
         fish(1, t);
@@ -879,21 +985,18 @@ struct Pond {
                 if (!cell.ch) {
                     int j0 = 0, j1 = max_j;
                     if (!full && prev.ch) {
-                        const auto &pg = glyphs[int(prev.ch)];
-                        j0 = std::min(pg.y_min, max_j);
-                        j1 = std::min(pg.y_max + 1, max_j);
+                        j0 = std::min<int>(glyph_ymin[uint8_t(prev.ch)], max_j);
+                        j1 = std::min<int>(glyph_ymax[uint8_t(prev.ch)] + 1, max_j);
                     }
                     for (int j = j0; j < j1; j++)
                         std::fill_n(buffer + (py0 + j) * w + px, end, water_rgb);
                 } else {
-                    const auto &g = glyphs[int(cell.ch)];
-                    int y0 = std::min(g.y_min, max_j);
-                    int y1 = std::min(g.y_max + 1, max_j);
-                    int clear_top = full ? 0 : (prev.ch ? std::min(glyphs[int(prev.ch)].y_min, max_j) : y0);
-                    int clear_bot = full ? max_j : (prev.ch ? std::min(glyphs[int(prev.ch)].y_max + 1, max_j) : y1);
+                    int y0 = std::min<int>(glyph_ymin[uint8_t(cell.ch)], max_j);
+                    int y1 = std::min<int>(glyph_ymax[uint8_t(cell.ch)] + 1, max_j);
+                    int clear_top = full ? 0 : (prev.ch ? std::min<int>(glyph_ymin[uint8_t(prev.ch)], max_j) : y0);
+                    int clear_bot = full ? max_j : (prev.ch ? std::min<int>(glyph_ymax[uint8_t(prev.ch)] + 1, max_j) : y1);
                     for (int j = clear_top; j < y0; j++)
                         std::fill_n(buffer + (py0 + j) * w + px, end, water_rgb);
-                    const uint16_t *tmask = g.tmask.data();
                     uint32_t fg = cell.rgb;
                     uint32_t w_rb = water_rgb & 0xff00ffu;
                     uint32_t w_g = water_rgb & 0xff00u;
@@ -901,9 +1004,10 @@ struct Pond {
                     uint32_t f_g = fg & 0xff00u;
                     for (int j = y0; j < y1; j++) {
                         uint32_t *dst = buffer + (py0 + j) * w + px;
-                        const uint16_t *mrow = tmask + j * cw;
+                        const uint8_t *mrow = glyphRow(cell.ch, j);
                         for (int i = 0; i < end; i++) {
-                            uint32_t t = mrow[i];
+                            uint32_t a = mrow[i];
+                            uint32_t t = a + (a >> 7);
                             uint32_t inv = 256u - t;
                             dst[i] = (((w_rb * inv + f_rb * t) >> 8) & 0xff00ffu) |
                                      (((w_g * inv + f_g * t) >> 8) & 0xff00u);
@@ -919,23 +1023,50 @@ struct Pond {
                 damage->push_back({px0, py0, px1 - px0, max_j});
             }
         }
-        // Merge vertically adjacent damage rects with identical x/w.
+        // Coalesce adjacent/nearby damage rects only when bounding-box waste stays small.
         if (!full && damage && damage->size() > 1) {
+            auto can_merge = [&](const DamageRect &a, const DamageRect &b, int pad_x, int pad_y,
+                                 DamageRect &u) {
+                if (a.x > b.x + b.w + pad_x || b.x > a.x + a.w + pad_x ||
+                    a.y > b.y + b.h + pad_y || b.y > a.y + a.h + pad_y)
+                    return false;
+                int nx0 = std::min(a.x, b.x), ny0 = std::min(a.y, b.y);
+                int nx1 = std::max(a.x + a.w, b.x + b.w), ny1 = std::max(a.y + a.h, b.y + b.h);
+                int uw = nx1 - nx0, uh = ny1 - ny0;
+                int64_t ua = int64_t(uw) * uh;
+                int64_t sum = int64_t(a.w) * a.h + int64_t(b.w) * b.h;
+                if (ua > sum + std::max<int64_t>(sum / 2, 4096))
+                    return false;
+                u = {nx0, ny0, uw, uh};
+                return true;
+            };
             std::vector<DamageRect> merged;
-            merged.reserve(damage->size());
+            merged.reserve(32);
             for (const auto &r : *damage) {
                 bool combined = false;
                 for (auto it = merged.rbegin(); it != merged.rend(); ++it) {
-                    if (it->y + it->h < r.y)
+                    if (it->y + it->h + ch < r.y)
                         break;
-                    if (it->y + it->h == r.y && it->x == r.x && it->w == r.w) {
-                        it->h += r.h;
+                    DamageRect u;
+                    if (can_merge(*it, r, cw * 4, ch, u)) {
+                        *it = u;
                         combined = true;
                         break;
                     }
                 }
                 if (!combined)
                     merged.push_back(r);
+            }
+            for (size_t i = 0; i < merged.size(); i++) {
+                for (size_t j = i + 1; j < merged.size();) {
+                    DamageRect u;
+                    if (can_merge(merged[i], merged[j], cw * 2, ch, u)) {
+                        merged[i] = u;
+                        merged.erase(merged.begin() + ptrdiff_t(j));
+                    } else {
+                        j++;
+                    }
+                }
             }
             damage->swap(merged);
         }
@@ -961,14 +1092,14 @@ struct Pond {
             int px = x * cw;
             int max_j = std::min(ch, h - py0);
             int end = std::min(cw, w - px);
-            const auto &g = glyphs[int(lc.cell.ch)];
-            const uint16_t *tmask = g.tmask.data();
             uint32_t fg = lc.cell.rgb;
             for (int j = 0; j < max_j; j++) {
                 uint32_t *dst = buffer + (py0 + j) * w + px;
-                const uint16_t *mrow = tmask + j * cw;
-                for (int i = 0; i < end; i++)
-                    dst[i] = 0xff000000u | mix256(water_rgb, fg, mrow[i]);
+                const uint8_t *mrow = glyphRow(lc.cell.ch, j);
+                for (int i = 0; i < end; i++) {
+                    uint32_t a = mrow[i];
+                    dst[i] = 0xff000000u | mix256(water_rgb, fg, a + (a >> 7));
+                }
             }
         }
     }

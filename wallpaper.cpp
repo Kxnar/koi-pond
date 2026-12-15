@@ -4,11 +4,11 @@
 
 #define KOI_EMBEDDED
 #include "pond.cpp"
+#include "png_min.hpp"
 #include "effects.hpp"
 #include "lock_effects.hpp"
 #include "vk_renderer.hpp"
 
-#include <cairo.h>
 #include <cctype>
 #include <cerrno>
 #include <cmath>
@@ -18,17 +18,12 @@
 #include <cstring>
 #include <ctime>
 #include <dirent.h>
-#include <spawn.h>
-#include <sys/wait.h>
 #include <fcntl.h>
-#include <fstream>
-#include <libudev.h>
+#include <linux/netlink.h>
 #include <malloc.h>
-#include <map>
 #include <memory>
 #include <poll.h>
-#include <set>
-#include <sstream>
+#include <spawn.h>
 #include <string>
 #include <sys/epoll.h>
 #include <sys/inotify.h>
@@ -37,7 +32,9 @@
 #include <sys/stat.h>
 #include <sys/timerfd.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 #include <wayland-client.h>
 
@@ -77,12 +74,35 @@ static std::string trim(const std::string &s) {
 }
 
 static bool read_file_str(const std::string &path, std::string &out) {
-    std::ifstream f(path, std::ios::in | std::ios::binary);
-    if (!f)
+    int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
         return false;
-    std::ostringstream ss;
-    ss << f.rdbuf();
-    out = ss.str();
+    out.clear();
+    char buf[4096];
+    for (;;) {
+        ssize_t n = read(fd, buf, sizeof buf);
+        if (n < 0) {
+            if (errno == EINTR)
+                continue;
+            close(fd);
+            return false;
+        }
+        if (n == 0)
+            break;
+        out.append(buf, size_t(n));
+    }
+    close(fd);
+    return true;
+}
+
+static bool parse_double(const std::string &s, double &out) {
+    if (s.empty())
+        return false;
+    char *end = nullptr;
+    double v = std::strtod(s.c_str(), &end);
+    if (end == s.c_str() || *end != '\0' || !std::isfinite(v))
+        return false;
+    out = v;
     return true;
 }
 
@@ -115,7 +135,21 @@ static bool write_file_atomic(const std::string &path, const void *data, size_t 
 
 // --- Minimal TOML parser for pond.toml & desktop-theme palettes ---
 struct TomlDoc {
-    std::map<std::string, std::map<std::string, std::string>> tables; // "" is root
+    struct Entry {
+        std::string section, key, val;
+    };
+    std::vector<Entry> entries;
+
+    const std::string *find(const std::string &section, const std::string &key) const {
+        for (auto it = entries.rbegin(); it != entries.rend(); ++it)
+            if (it->section == section && it->key == key)
+                return &it->val;
+        return nullptr;
+    }
+    std::string get(const std::string &section, const std::string &key) const {
+        const std::string *p = find(section, key);
+        return p ? *p : std::string();
+    }
 };
 
 static std::string strip_toml_comment(const std::string &line) {
@@ -133,17 +167,19 @@ static std::string strip_toml_comment(const std::string &line) {
 }
 
 static bool parse_toml(const std::string &text, TomlDoc &doc) {
-    doc.tables.clear();
+    doc.entries.clear();
     std::string section;
-    std::istringstream iss(text);
-    std::string line;
-    while (std::getline(iss, line)) {
+    size_t pos = 0;
+    while (pos <= text.size()) {
+        size_t nl = text.find('\n', pos);
+        size_t end = (nl == std::string::npos) ? text.size() : nl;
+        std::string line = text.substr(pos, end - pos);
+        pos = (nl == std::string::npos) ? text.size() + 1 : nl + 1;
         std::string s = trim(strip_toml_comment(line));
         if (s.empty())
             continue;
         if (s.front() == '[' && s.back() == ']') {
             section = trim(s.substr(1, s.size() - 2));
-            doc.tables[section];
             continue;
         }
         size_t eq = s.find('=');
@@ -153,7 +189,7 @@ static bool parse_toml(const std::string &text, TomlDoc &doc) {
         std::string val = trim(s.substr(eq + 1));
         if (key.empty() || val.empty())
             return false;
-        doc.tables[section][key] = val;
+        doc.entries.push_back({section, std::move(key), std::move(val)});
     }
     return true;
 }
@@ -229,21 +265,19 @@ static bool load_config(const std::string &settings_path, const std::string &the
         err = "Malformed desktop palette";
         return false;
     }
-    auto &root = cfg_doc.tables[""];
     Config c;
     c.theme = theme;
-    if (root["animate"] == "true")
+    std::string anim_s = cfg_doc.get("", "animate");
+    if (anim_s == "true")
         c.animate = true;
-    else if (root["animate"] == "false")
+    else if (anim_s == "false")
         c.animate = false;
     else {
         err = "Invalid animate";
         return false;
     }
-    try {
-        c.fps = std::stod(root["fps"]);
-        c.speed = std::stod(root["speed"]);
-    } catch (...) {
+    if (!parse_double(cfg_doc.get("", "fps"), c.fps) ||
+        !parse_double(cfg_doc.get("", "speed"), c.speed)) {
         err = "Invalid fps or speed";
         return false;
     }
@@ -251,7 +285,7 @@ static bool load_config(const std::string &settings_path, const std::string &the
         err = "Out-of-range fps or speed";
         return false;
     }
-    if (!unquote_toml_str(root["palette"], c.palette)) {
+    if (!unquote_toml_str(cfg_doc.get("", "palette"), c.palette)) {
         err = "Invalid palette";
         return false;
     }
@@ -263,47 +297,52 @@ static bool load_config(const std::string &settings_path, const std::string &the
         return false;
     }
 
-    // Parse desktop colors map
-    std::map<std::string, std::string> desktop;
-    for (const auto &kv : pal_doc.tables["colors"]) {
-        std::string v;
-        if (unquote_toml_str(kv.second, v))
-            desktop[kv.first] = v;
-    }
-    const auto &overrides = cfg_doc.tables["overrides"];
-    const auto &preset_tbl = cfg_doc.tables[preset];
+    // Parse desktop colors
+    auto desktop_color = [&](const std::string &name) -> std::string {
+        if (const std::string *raw = pal_doc.find("colors", name)) {
+            std::string v;
+            if (unquote_toml_str(*raw, v))
+                return v;
+        }
+        return name;
+    };
 
     uint32_t water_rgb = 0;
     for (int i = 0; i <= Eye; i++) {
         const char *role = kRoles[i];
-        std::string raw_spec;
-        auto it_ov = overrides.find(role);
-        if (it_ov != overrides.end())
-            raw_spec = it_ov->second;
-        else {
-            auto it_p = preset_tbl.find(role);
-            if (it_p == preset_tbl.end()) {
-                err = std::string("Missing role ") + role;
-                return false;
-            }
-            raw_spec = it_p->second;
+        const std::string *raw_spec = cfg_doc.find("overrides", role);
+        if (!raw_spec)
+            raw_spec = cfg_doc.find(preset, role);
+        if (!raw_spec) {
+            err = std::string("Missing role ") + role;
+            return false;
         }
         std::string spec;
-        if (!unquote_toml_str(raw_spec, spec)) {
+        if (!unquote_toml_str(*raw_spec, spec)) {
             err = std::string("Invalid string for ") + role;
             return false;
         }
-        std::istringstream ss(spec);
+        // Split spec into 1 or 2 whitespace-separated tokens
+        size_t p = 0, n = spec.size();
+        auto next_tok = [&](std::string &tok) -> bool {
+            while (p < n && std::isspace(static_cast<unsigned char>(spec[p])))
+                p++;
+            size_t a = p;
+            while (p < n && !std::isspace(static_cast<unsigned char>(spec[p])))
+                p++;
+            if (p == a)
+                return false;
+            tok = spec.substr(a, p - a);
+            return true;
+        };
         std::string name, amt_str, extra;
-        if (!(ss >> name) || (ss >> amt_str && (ss >> extra))) {
+        if (!next_tok(name) || (next_tok(amt_str) && next_tok(extra))) {
             err = std::string("Invalid spec for ") + role;
             return false;
         }
         double weight = 1.0;
         if (!amt_str.empty()) {
-            try {
-                weight = std::stod(amt_str);
-            } catch (...) {
+            if (!parse_double(amt_str, weight)) {
                 err = std::string("Invalid intensity for ") + role;
                 return false;
             }
@@ -312,7 +351,7 @@ static bool load_config(const std::string &settings_path, const std::string &the
                 return false;
             }
         }
-        std::string hex_val = desktop.count(name) ? desktop[name] : name;
+        std::string hex_val = desktop_color(name);
         uint32_t target = 0;
         if (!parse_hex6(hex_val, target)) {
             err = std::string("Invalid colour for ") + role + ": " + hex_val;
@@ -333,22 +372,19 @@ static bool load_config(const std::string &settings_path, const std::string &the
     // Missing sections retain opt-out defaults on older installations.
     auto &fx = c.effects;
     auto toggle = [&](const char *section, bool &enabled) {
-        const auto &table = cfg_doc.tables[section];
-        auto it = table.find("enabled");
-        if (it == table.end())
+        const std::string *v = cfg_doc.find(section, "enabled");
+        if (!v)
             return;
-        if (it->second != "true" && it->second != "false")
+        if (*v != "true" && *v != "false")
             err = std::string("Invalid ") + section + ".enabled";
-        enabled = it->second == "true";
+        enabled = (*v == "true");
     };
     auto number = [&](const char *section, const char *key, double &value, double lo, double hi) {
-        const auto &table = cfg_doc.tables[section];
-        auto it = table.find(key);
-        if (it == table.end())
+        const std::string *v = cfg_doc.find(section, key);
+        if (!v)
             return;
-        char *end;
-        double n = std::strtod(it->second.c_str(), &end);
-        if (*end || !(n >= lo && n <= hi))
+        double n = 0;
+        if (!parse_double(*v, n) || !(n >= lo && n <= hi))
             err = std::string("Invalid ") + section + "." + key;
         else
             value = n;
@@ -372,17 +408,16 @@ static bool load_config(const std::string &settings_path, const std::string &the
     splash("click", fx.click, 0);
     splash("music", fx.music, .1);
     number("music", "sensitivity", fx.sensitivity, .1, 10);
-    const auto &weather = cfg_doc.tables["weather"];
-    if (auto it = weather.find("mode"); it != weather.end()) {
+    if (const std::string *mode_raw = cfg_doc.find("weather", "mode")) {
         std::string name;
-        if (!unquote_toml_str(it->second, name))
+        if (!unquote_toml_str(*mode_raw, name))
             err = "Invalid weather.mode";
         else if (name == "nearby")
             c.place = "@nearby";
         else if (name == "auto") {
-            auto city = weather.find("city");
-            if (city == weather.end() || !unquote_toml_str(city->second, c.place) ||
-                trim(c.place).empty() || c.place.size() > 120 || c.place == "@nearby")
+            const std::string *city = cfg_doc.find("weather", "city");
+            if (!city || !unquote_toml_str(*city, c.place) || trim(c.place).empty() ||
+                c.place.size() > 120 || c.place == "@nearby")
                 err = "Set weather.city before enabling auto weather";
         } else if (!c.weather.setMode(name.c_str()))
             err = "Invalid weather.mode";
@@ -424,23 +459,25 @@ struct Json {
     double n = 0;
     std::string s;
     std::vector<Json> arr;
-    std::map<std::string, Json> obj;
+    std::vector<std::pair<std::string, Json>> obj;
 
-    const Json *get(const std::string &k) const {
+    const Json *get(const char *k) const {
         if (type != Obj)
             return nullptr;
-        auto it = obj.find(k);
-        return it == obj.end() ? nullptr : &it->second;
+        for (const auto &kv : obj)
+            if (kv.first == k)
+                return &kv.second;
+        return nullptr;
     }
-    std::string str(const std::string &k, const std::string &def = "") const {
+    std::string str(const char *k, const std::string &def = "") const {
         const Json *v = get(k);
         return (v && v->type == Str) ? v->s : def;
     }
-    int integer(const std::string &k, int def = 0) const {
+    int integer(const char *k, int def = 0) const {
         const Json *v = get(k);
         return (v && v->type == Num) ? int(std::lround(v->n)) : def;
     }
-    bool boolean(const std::string &k, bool def = false) const {
+    bool boolean(const char *k, bool def = false) const {
         const Json *v = get(k);
         return (v && v->type == Bool) ? v->b : def;
     }
@@ -510,7 +547,7 @@ struct JsonParser {
                 Json child;
                 if (!parse(child))
                     return false;
-                v.obj[std::move(k)] = std::move(child);
+                v.obj.emplace_back(std::move(k), std::move(child));
                 ws();
                 if (p < end && *p == ',') {
                     p++;
@@ -677,6 +714,7 @@ struct Output {
     bool needs_static_redraw = true;
     double last_frame_time = 0.0;
     int last_slot = -1;
+    int slot1_idle_frames = 0;
 
     ShmBuffer slots[2];
     vkpond::VkOutput vk_out;
@@ -865,8 +903,8 @@ struct App {
     }
 
     // Hyprland covered / DPMS-off outputs
-    std::set<std::pair<int, int>> covered_coords;
-    std::set<std::string> covered_names;
+    std::vector<std::pair<int, int>> covered_coords;
+    std::vector<std::string> covered_names;
 
     // Event loop fds
     int epfd = -1;
@@ -876,14 +914,14 @@ struct App {
     int hypr_reconn_tfd = -1;
     int inotify_fd = -1;
     int hypr_sock2 = -1;
-    udev *udev_ctx = nullptr;
-    udev_monitor *udev_mon = nullptr;
-    int udev_fd = -1;
+    int uevent_fd = -1;
 
     bool output_exposed(const Output &o) const {
-        if (!o.name.empty() && covered_names.count(o.name))
+        if (!o.name.empty() &&
+            std::find(covered_names.begin(), covered_names.end(), o.name) != covered_names.end())
             return false;
-        if (covered_coords.count({o.logical_x, o.logical_y}))
+        std::pair<int, int> xy{o.logical_x, o.logical_y};
+        if (std::find(covered_coords.begin(), covered_coords.end(), xy) != covered_coords.end())
             return false;
         return true;
     }
@@ -942,12 +980,19 @@ struct App {
             return false;
 
         int slot_idx = -1;
-        if (!o.slots[0].busy)
+        if (!o.slots[0].busy) {
             slot_idx = 0;
-        else if (!o.slots[1].busy)
+            if (o.slots[1].buffer && !o.slots[1].busy && ++o.slot1_idle_frames >= 60) {
+                o.slots[1].destroy();
+                o.slot1_idle_frames = 0;
+                malloc_trim(0);
+            }
+        } else if (!o.slots[1].busy) {
             slot_idx = 1;
-        else
+            o.slot1_idle_frames = 0;
+        } else {
             return false; // Both busy; drop frame cleanly
+        }
 
         ShmBuffer &buf = o.slots[slot_idx];
         bool newly_created = false;
@@ -1314,96 +1359,69 @@ struct App {
 
         bool moving = ac && cfg.animate;
         double speed = moving ? cfg.speed : 0.0;
-        std::ostringstream st;
-        st.precision(12);
-        st << clock_elapsed << ' ' << clock_mono << ' ' << speed << '\n';
+        std::string st_s;
+        st_s.reserve(256);
+        char buf[128];
+        int n = std::snprintf(buf, sizeof buf, "%.12g %.12g %.12g\n", clock_elapsed, clock_mono, speed);
+        st_s.append(buf, size_t(n));
         for (int i = 0; i <= Eye; i++) {
-            char hex[8];
-            std::snprintf(hex, sizeof hex, "%06x", cfg.colors[i]);
-            if (i)
-                st << ' ';
-            st << hex;
+            n = std::snprintf(buf, sizeof buf, "%s%06x", i ? " " : "", cfg.colors[i]);
+            st_s.append(buf, size_t(n));
         }
         bool interactive = moving && cfg.effects.any();
         setup_lock_socket(interactive, koi_rt);
-        if (interactive)
-            st << "\nfx " << cfg.effects.follow << ' ' << cfg.effects.click.enabled;
-        if (cfg.weather.mode != Weather::Clear)
-            st << "\nweather " << Weather::names[cfg.weather.mode] << ' ' << cfg.weather.density;
-        if (!cfg.place.empty())
-            st << "\nlocal " << Weather::names[cfg.weather.mode] << ' ' << local.status;
-        std::string st_s = st.str();
+        if (interactive) {
+            n = std::snprintf(buf, sizeof buf, "\nfx %d %d", int(cfg.effects.follow),
+                              int(cfg.effects.click.enabled));
+            st_s.append(buf, size_t(n));
+        }
+        if (cfg.weather.mode != Weather::Clear) {
+            n = std::snprintf(buf, sizeof buf, "\nweather %s %.6g", Weather::names[cfg.weather.mode],
+                              cfg.weather.density);
+            st_s.append(buf, size_t(n));
+        }
+        if (!cfg.place.empty()) {
+            n = std::snprintf(buf, sizeof buf, "\nlocal %s %s", Weather::names[cfg.weather.mode],
+                              local.status);
+            st_s.append(buf, size_t(n));
+        }
         write_file_atomic(koi_rt + "/lock.state", st_s.data(), st_s.size());
 
-        // Write still.png (and lilies.png when moving)
-        auto write_png_atomic = [](cairo_surface_t *surf, const std::string &path) {
-            std::string tmp = path + ".tmp." + std::to_string(getpid());
-            if (cairo_surface_write_to_png(surf, tmp.c_str()) == CAIRO_STATUS_SUCCESS) {
-                if (rename(tmp.c_str(), path.c_str()) != 0)
-                    unlink(tmp.c_str());
-            } else {
-                unlink(tmp.c_str());
-            }
-        };
-
         if (moving) {
-            // 16x9 solid water background for still.png
-            cairo_surface_t *bg = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 16, 9);
-            cairo_t *cr = cairo_create(bg);
-            uint32_t w_rgb = cfg.colors[Water];
-            cairo_set_source_rgb(cr, ((w_rgb >> 16) & 255) / 255.0, ((w_rgb >> 8) & 255) / 255.0,
-                                 (w_rgb & 255) / 255.0);
-            cairo_paint(cr);
-            cairo_destroy(cr);
-            write_png_atomic(bg, koi_rt + "/still.png");
-            cairo_surface_destroy(bg);
+            pngmin::write_solid_png_atomic(koi_rt + "/still.png", 16, 9, cfg.colors[Water]);
         } else {
-            std::vector<uint32_t> rgb(1920 * 1080);
-            {
-                Pond tmp_pond(1920, 1080, true);
-                tmp_pond.weather = cfg.weather;
-                if (!outputs.empty() && outputs.front()->width == tmp_pond.w &&
-                    outputs.front()->height == tmp_pond.h && outputs.front()->effects)
-                    tmp_pond.effects = &outputs.front()->effects->frame;
-                tmp_pond.draw(current_t(), cfg.colors, rgb.data());
-            }
-            cairo_surface_t *img = cairo_image_surface_create_for_data(
-                reinterpret_cast<unsigned char *>(rgb.data()), CAIRO_FORMAT_RGB24, 1920, 1080,
-                1920 * 4);
-            write_png_atomic(img, koi_rt + "/still.png");
-            cairo_surface_destroy(img);
+            Pond tmp_pond(1920, 1080, true);
+            tmp_pond.weather = cfg.weather;
+            if (!outputs.empty() && outputs.front()->width == tmp_pond.w &&
+                outputs.front()->height == tmp_pond.h && outputs.front()->effects)
+                tmp_pond.effects = &outputs.front()->effects->frame;
+            pngmin::write_pond_png_atomic(koi_rt + "/still.png", tmp_pond, current_t(), cfg.colors);
         }
         malloc_trim(0);
 
-        std::ostringstream lay;
-        lay << "# Managed by Koi Pond\n"
-            << "animations {\n"
-            << "    enabled = false\n"
-            << "}\n"
-            << "image {\n"
-            << "    path = " << koi_rt << "/still.png\n"
-            << "    size = 1080\n"
-            << "    rounding = 0\n"
-            << "    border_size = 0\n"
-            << "    reload_time = " << (moving ? 1 : -1) << "\n"
-            << "    zindex = 0\n"
-            << "}\n";
+        std::string layout;
+        layout.reserve(512);
+        layout += "# Managed by Koi Pond\nanimations {\n    enabled = false\n}\nimage {\n    path = ";
+        layout += koi_rt;
+        layout += "/still.png\n    size = 1080\n    rounding = 0\n    border_size = 0\n    reload_time = ";
+        layout += moving ? "1" : "-1";
+        layout += "\n    zindex = 0\n}\n";
         if (moving) {
             int interval = std::max(66, int(std::lround(1000.0 / cfg.fps)));
-            lay << "label {\n"
-                << "    text = cmd[update:" << interval << "] exec " << bin_dir << "/koi-lock\n";
-            if (cfg.effects.click.enabled)
-                lay << "    onclick = " << bin_dir << "/koi-lock --click\n";
-            lay << "    text_align = left\n"
-                << "    halign = left\n"
-                << "    valign = top\n"
-                << "    position = 0, 1\n"
-                << "    font_family = DejaVu Sans Mono Bold\n"
-                << "    font_size = 9\n"
-                << "    zindex = 1\n"
-                << "}\n";
+            layout += "label {\n    text = cmd[update:";
+            layout += std::to_string(interval);
+            layout += "] exec ";
+            layout += bin_dir;
+            layout += "/koi-lock\n";
+            if (cfg.effects.click.enabled) {
+                layout += "    onclick = ";
+                layout += bin_dir;
+                layout += "/koi-lock --click\n";
+            }
+            layout += "    text_align = left\n    halign = left\n    valign = top\n"
+                      "    position = 0, 1\n    font_family = DejaVu Sans Mono Bold\n"
+                      "    font_size = 9\n    zindex = 1\n}\n";
         }
-        std::string layout = lay.str();
         std::string conf_path = config_home + "/koi-pond/hyprlock.conf";
         std::string existing;
         if (!read_file_str(conf_path, existing) || existing != layout)
@@ -1540,32 +1558,42 @@ struct App {
         if (mons.type != Json::Arr || clients.type != Json::Arr)
             return;
 
-        std::set<std::string> fs_spaces;
+        std::vector<std::string> fs_spaces;
+        auto has_fs = [&](const std::string &s) {
+            return std::find(fs_spaces.begin(), fs_spaces.end(), s) != fs_spaces.end();
+        };
         for (const auto &c : clients.arr) {
             if (c.boolean("mapped") && !c.boolean("hidden") && c.integer("fullscreen") == 2) {
-                if (const Json *ws = c.get("workspace"))
-                    fs_spaces.insert(ws->str("name"));
+                if (const Json *ws = c.get("workspace")) {
+                    std::string wn = ws->str("name");
+                    if (!has_fs(wn))
+                        fs_spaces.push_back(std::move(wn));
+                }
             }
         }
-        std::set<std::pair<int, int>> next_coords;
-        std::set<std::string> next_names;
+        std::vector<std::pair<int, int>> next_coords;
+        std::vector<std::string> next_names;
         for (const auto &m : mons.arr) {
             bool covered = false;
             if (!m.boolean("dpmsStatus", true) || m.boolean("disabled", false))
                 covered = true;
             if (const Json *aw = m.get("activeWorkspace"))
-                if (fs_spaces.count(aw->str("name")))
+                if (has_fs(aw->str("name")))
                     covered = true;
             if (const Json *sw = m.get("specialWorkspace"))
-                if (!sw->str("name").empty() && fs_spaces.count(sw->str("name")))
+                if (!sw->str("name").empty() && has_fs(sw->str("name")))
                     covered = true;
             if (covered) {
-                next_coords.insert({m.integer("x"), m.integer("y")});
+                next_coords.emplace_back(m.integer("x"), m.integer("y"));
                 std::string mname = m.str("name");
                 if (!mname.empty())
-                    next_names.insert(mname);
+                    next_names.push_back(std::move(mname));
             }
         }
+        std::sort(next_coords.begin(), next_coords.end());
+        next_coords.erase(std::unique(next_coords.begin(), next_coords.end()), next_coords.end());
+        std::sort(next_names.begin(), next_names.end());
+        next_names.erase(std::unique(next_names.begin(), next_names.end()), next_names.end());
         if (next_coords != covered_coords || next_names != covered_names) {
             covered_coords = std::move(next_coords);
             covered_names = std::move(next_names);
@@ -1607,7 +1635,7 @@ struct App {
                     wl_surface_set_opaque_region(out->surface, op);
                     wl_region_destroy(op);
                 }
-                if (size_changed || out->needs_static_redraw) {
+                if (out->app->has_cfg && (size_changed || out->needs_static_redraw)) {
                     out->app->render_output(*out, false);
                     wl_display_flush(out->app->display);
                 }
@@ -1781,23 +1809,24 @@ int main(int, char **argv) {
         add_epoll(app.epfd, app.inotify_fd);
     }
 
-    // udev monitor for power_supply
-    app.udev_ctx = udev_new();
-    if (app.udev_ctx) {
-        app.udev_mon = udev_monitor_new_from_netlink(app.udev_ctx, "udev");
-        if (app.udev_mon) {
-            udev_monitor_filter_add_match_subsystem_devtype(app.udev_mon, "power_supply", nullptr);
-            udev_monitor_enable_receiving(app.udev_mon);
-            app.udev_fd = udev_monitor_get_fd(app.udev_mon);
-            int fl = fcntl(app.udev_fd, F_GETFL, 0);
-            fcntl(app.udev_fd, F_SETFL, fl | O_NONBLOCK);
-            add_epoll(app.epfd, app.udev_fd);
+    // Kernel netlink monitor for power_supply uevents (replaces libudev).
+    app.uevent_fd = socket(AF_NETLINK, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT);
+    if (app.uevent_fd >= 0) {
+        sockaddr_nl nl{};
+        nl.nl_family = AF_NETLINK;
+        nl.nl_groups = 1; // kernel uevents
+        if (bind(app.uevent_fd, reinterpret_cast<sockaddr *>(&nl), sizeof nl) == 0) {
+            add_epoll(app.epfd, app.uevent_fd);
+        } else {
+            close(app.uevent_fd);
+            app.uevent_fd = -1;
         }
     }
 
     app.ac = is_plugged_in();
-    if (get_env("KOI_RENDERER") == "cpu")
-        app.vk_disabled = true;
+    // Default to minimal CPU-SHM renderer (~10 MB RSS, 0 GPU/LLVM overhead).
+    // Opt into Vulkan compute renderer with KOI_RENDERER=vulkan.
+    app.vk_disabled = (get_env("KOI_RENDERER") != "vulkan");
     app.connect_hypr();
     app.reload_config();
 
@@ -1899,10 +1928,23 @@ int main(int, char **argv) {
             } else if (fd == app.reload_tfd) {
                 drain_timerfd(app.reload_tfd);
                 app.reload_config();
-            } else if (fd == app.udev_fd) {
-                while (udev_device *dev = udev_monitor_receive_device(app.udev_mon))
-                    udev_device_unref(dev);
-                app.update_power();
+            } else if (fd == app.uevent_fd) {
+                char ubuf[4096];
+                bool power_event = false;
+                for (;;) {
+                    ssize_t r = recv(app.uevent_fd, ubuf, sizeof ubuf - 1, 0);
+                    if (r <= 0)
+                        break;
+                    ubuf[r] = '\0';
+                    const char *p = ubuf, *end = ubuf + r;
+                    while (p < end) {
+                        if (std::strcmp(p, "SUBSYSTEM=power_supply") == 0)
+                            power_event = true;
+                        p += std::strlen(p) + 1;
+                    }
+                }
+                if (power_event)
+                    app.update_power();
             } else if (fd == app.hypr_sock2) {
                 char hbuf[8192];
                 ssize_t r = recv(app.hypr_sock2, hbuf, sizeof(hbuf), 0);
@@ -1912,23 +1954,23 @@ int main(int, char **argv) {
                     app.hypr_sock2 = -1;
                     app.arm_timer_ms(app.hypr_reconn_tfd, 1000, false);
                 } else {
-                    std::string chunk(hbuf, size_t(r));
-                    std::istringstream ss(chunk);
-                    std::string line;
                     static const char *prefixes[] = {
                         "fullscreen",   "workspace",       "activespecial",       "monitor",
                         "openwindow",   "closewindow",     "movewindow",          "moveworkspace",
                         "configreloaded", "swapactiveworkspaces", "dpms"};
                     bool relevant = false;
-                    while (std::getline(ss, line)) {
+                    const char *p = hbuf, *end = hbuf + r;
+                    while (p < end && !relevant) {
+                        const char *nl = static_cast<const char *>(std::memchr(p, '\n', size_t(end - p)));
+                        size_t len = nl ? size_t(nl - p) : size_t(end - p);
                         for (const char *pre : prefixes) {
-                            if (line.rfind(pre, 0) == 0) {
+                            size_t plen = std::strlen(pre);
+                            if (len >= plen && std::memcmp(p, pre, plen) == 0) {
                                 relevant = true;
                                 break;
                             }
                         }
-                        if (relevant)
-                            break;
+                        p = nl ? nl + 1 : end;
                     }
                     if (relevant)
                         app.arm_timer_ms(app.hypr_tfd, 50, false);
@@ -1947,10 +1989,8 @@ int main(int, char **argv) {
     app.setup_lock_socket(false, app.runtime_dir + "/koi-pond");
     app.outputs.clear();
     app.vk_ctx.destroy();
-    if (app.udev_mon)
-        udev_monitor_unref(app.udev_mon);
-    if (app.udev_ctx)
-        udev_unref(app.udev_ctx);
+    if (app.uevent_fd >= 0)
+        close(app.uevent_fd);
     if (app.hypr_sock2 >= 0)
         close(app.hypr_sock2);
     if (app.inotify_fd >= 0)

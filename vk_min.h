@@ -3,6 +3,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <dlfcn.h>
 
 struct wl_display;
 struct wl_surface;
@@ -785,91 +786,107 @@ typedef struct {
     VkResult *pResults;
 } VkPresentInfoKHR;
 
-// Core + WSI functions exported by libvulkan.so.1
-VkResult vkCreateInstance(const VkInstanceCreateInfo *, const void *, VkInstance *);
-void vkDestroyInstance(VkInstance, const void *);
-VkResult vkEnumeratePhysicalDevices(VkInstance, uint32_t *, VkPhysicalDevice *);
-void vkGetPhysicalDeviceProperties(VkPhysicalDevice, VkPhysicalDeviceProperties *);
-void vkGetPhysicalDeviceQueueFamilyProperties(VkPhysicalDevice, uint32_t *, VkQueueFamilyProperties *);
-void vkGetPhysicalDeviceMemoryProperties(VkPhysicalDevice, VkPhysicalDeviceMemoryProperties *);
-VkResult vkCreateDevice(VkPhysicalDevice, const VkDeviceCreateInfo *, const void *, VkDevice *);
-void vkDestroyDevice(VkDevice, const void *);
-void vkGetDeviceQueue(VkDevice, uint32_t, uint32_t, VkQueue *);
-VkResult vkDeviceWaitIdle(VkDevice);
-
-VkResult vkCreateWaylandSurfaceKHR(VkInstance, const VkWaylandSurfaceCreateInfoKHR *, const void *, VkSurfaceKHR *);
-void vkDestroySurfaceKHR(VkInstance, VkSurfaceKHR, const void *);
-VkResult vkGetPhysicalDeviceSurfaceSupportKHR(VkPhysicalDevice, uint32_t, VkSurfaceKHR, VkBool32 *);
-VkResult vkGetPhysicalDeviceSurfaceCapabilitiesKHR(VkPhysicalDevice, VkSurfaceKHR, VkSurfaceCapabilitiesKHR *);
-VkResult vkGetPhysicalDeviceSurfaceFormatsKHR(VkPhysicalDevice, VkSurfaceKHR, uint32_t *, VkSurfaceFormatKHR *);
-VkResult vkGetPhysicalDeviceSurfacePresentModesKHR(VkPhysicalDevice, VkSurfaceKHR, uint32_t *, int32_t *);
-VkResult vkCreateSwapchainKHR(VkDevice, const VkSwapchainCreateInfoKHR *, const void *, VkSwapchainKHR *);
-void vkDestroySwapchainKHR(VkDevice, VkSwapchainKHR, const void *);
-VkResult vkGetSwapchainImagesKHR(VkDevice, VkSwapchainKHR, uint32_t *, VkImage *);
-VkResult vkAcquireNextImageKHR(VkDevice, VkSwapchainKHR, uint64_t, VkSemaphore, VkFence, uint32_t *);
-VkResult vkQueuePresentKHR(VkQueue, const VkPresentInfoKHR *);
-
-VkResult vkCreateImage(VkDevice, const VkImageCreateInfo *, const void *, VkImage *);
-void vkDestroyImage(VkDevice, VkImage, const void *);
-void vkGetImageMemoryRequirements(VkDevice, VkImage, VkMemoryRequirements *);
-VkResult vkBindImageMemory(VkDevice, VkImage, VkDeviceMemory, VkDeviceSize);
-VkResult vkCreateImageView(VkDevice, const VkImageViewCreateInfo *, const void *, VkImageView *);
-void vkDestroyImageView(VkDevice, VkImageView, const void *);
-
-VkResult vkCreateBuffer(VkDevice, const VkBufferCreateInfo *, const void *, VkBuffer *);
-void vkDestroyBuffer(VkDevice, VkBuffer, const void *);
-void vkGetBufferMemoryRequirements(VkDevice, VkBuffer, VkMemoryRequirements *);
-VkResult vkBindBufferMemory(VkDevice, VkBuffer, VkDeviceMemory, VkDeviceSize);
-VkResult vkAllocateMemory(VkDevice, const VkMemoryAllocateInfo *, const void *, VkDeviceMemory *);
-void vkFreeMemory(VkDevice, VkDeviceMemory, const void *);
-VkResult vkMapMemory(VkDevice, VkDeviceMemory, VkDeviceSize, VkDeviceSize, VkFlags, void **);
-void vkUnmapMemory(VkDevice, VkDeviceMemory);
-
-VkResult vkCreateSampler(VkDevice, const VkSamplerCreateInfo *, const void *, VkSampler *);
-void vkDestroySampler(VkDevice, VkSampler, const void *);
-VkResult vkCreateShaderModule(VkDevice, const VkShaderModuleCreateInfo *, const void *, VkShaderModule *);
-void vkDestroyShaderModule(VkDevice, VkShaderModule, const void *);
-VkResult vkCreateDescriptorSetLayout(VkDevice, const VkDescriptorSetLayoutCreateInfo *, const void *, VkDescriptorSetLayout *);
-void vkDestroyDescriptorSetLayout(VkDevice, VkDescriptorSetLayout, const void *);
-VkResult vkCreateDescriptorPool(VkDevice, const VkDescriptorPoolCreateInfo *, const void *, VkDescriptorPool *);
-void vkDestroyDescriptorPool(VkDevice, VkDescriptorPool, const void *);
-VkResult vkAllocateDescriptorSets(VkDevice, const VkDescriptorSetAllocateInfo *, VkDescriptorSet *);
-void vkUpdateDescriptorSets(VkDevice, uint32_t, const VkWriteDescriptorSet *, uint32_t, const void *);
-VkResult vkCreatePipelineLayout(VkDevice, const VkPipelineLayoutCreateInfo *, const void *, VkPipelineLayout *);
-void vkDestroyPipelineLayout(VkDevice, VkPipelineLayout, const void *);
-VkResult vkCreateComputePipelines(VkDevice, VkPipelineCache, uint32_t, const VkComputePipelineCreateInfo *, const void *, VkPipeline *);
-VkResult vkCreateGraphicsPipelines(VkDevice, VkPipelineCache, uint32_t, const VkGraphicsPipelineCreateInfo *, const void *, VkPipeline *);
-void vkDestroyPipeline(VkDevice, VkPipeline, const void *);
-VkResult vkCreateRenderPass(VkDevice, const VkRenderPassCreateInfo *, const void *, VkRenderPass *);
-void vkDestroyRenderPass(VkDevice, VkRenderPass, const void *);
-VkResult vkCreateFramebuffer(VkDevice, const VkFramebufferCreateInfo *, const void *, VkFramebuffer *);
-void vkDestroyFramebuffer(VkDevice, VkFramebuffer, const void *);
-
-VkResult vkCreateCommandPool(VkDevice, const VkCommandPoolCreateInfo *, const void *, VkCommandPool *);
-void vkDestroyCommandPool(VkDevice, VkCommandPool, const void *);
-VkResult vkAllocateCommandBuffers(VkDevice, const VkCommandBufferAllocateInfo *, VkCommandBuffer *);
-VkResult vkResetCommandBuffer(VkCommandBuffer, VkFlags);
-VkResult vkBeginCommandBuffer(VkCommandBuffer, const VkCommandBufferBeginInfo *);
-VkResult vkEndCommandBuffer(VkCommandBuffer);
-void vkCmdBindPipeline(VkCommandBuffer, int32_t, VkPipeline);
-void vkCmdBindDescriptorSets(VkCommandBuffer, int32_t, VkPipelineLayout, uint32_t, uint32_t, const VkDescriptorSet *, uint32_t, const uint32_t *);
-void vkCmdPushConstants(VkCommandBuffer, VkPipelineLayout, VkFlags, uint32_t, uint32_t, const void *);
-void vkCmdDispatch(VkCommandBuffer, uint32_t, uint32_t, uint32_t);
-void vkCmdPipelineBarrier(VkCommandBuffer, VkFlags, VkFlags, VkFlags, uint32_t, const void *, uint32_t, const VkBufferMemoryBarrier *, uint32_t, const VkImageMemoryBarrier *);
-void vkCmdCopyBufferToImage(VkCommandBuffer, VkBuffer, VkImage, int32_t, uint32_t, const VkBufferImageCopy *);
-void vkCmdBeginRenderPass(VkCommandBuffer, const VkRenderPassBeginInfo *, int32_t);
-void vkCmdEndRenderPass(VkCommandBuffer);
-void vkCmdSetViewport(VkCommandBuffer, uint32_t, uint32_t, const VkViewport *);
-void vkCmdSetScissor(VkCommandBuffer, uint32_t, uint32_t, const VkRect2D *);
-void vkCmdDraw(VkCommandBuffer, uint32_t, uint32_t, uint32_t, uint32_t);
-
-VkResult vkCreateSemaphore(VkDevice, const VkSemaphoreCreateInfo *, const void *, VkSemaphore *);
-void vkDestroySemaphore(VkDevice, VkSemaphore, const void *);
-VkResult vkCreateFence(VkDevice, const VkFenceCreateInfo *, const void *, VkFence *);
-void vkDestroyFence(VkDevice, VkFence, const void *);
-VkResult vkWaitForFences(VkDevice, uint32_t, const VkFence *, VkBool32, uint64_t);
-VkResult vkResetFences(VkDevice, uint32_t, const VkFence *);
-VkResult vkQueueSubmit(VkQueue, uint32_t, const VkSubmitInfo *, VkFence);
-VkResult vkQueueWaitIdle(VkQueue);
+// Core + WSI functions loaded lazily via dlopen("libvulkan.so.1") only if KOI_RENDERER=vulkan.
+#define KOI_VK_FUNCS(X) \
+    X(VkResult, vkCreateInstance, (const VkInstanceCreateInfo *, const void *, VkInstance *)) \
+    X(void, vkDestroyInstance, (VkInstance, const void *)) \
+    X(VkResult, vkEnumeratePhysicalDevices, (VkInstance, uint32_t *, VkPhysicalDevice *)) \
+    X(void, vkGetPhysicalDeviceProperties, (VkPhysicalDevice, VkPhysicalDeviceProperties *)) \
+    X(void, vkGetPhysicalDeviceQueueFamilyProperties, (VkPhysicalDevice, uint32_t *, VkQueueFamilyProperties *)) \
+    X(void, vkGetPhysicalDeviceMemoryProperties, (VkPhysicalDevice, VkPhysicalDeviceMemoryProperties *)) \
+    X(VkResult, vkCreateDevice, (VkPhysicalDevice, const VkDeviceCreateInfo *, const void *, VkDevice *)) \
+    X(void, vkDestroyDevice, (VkDevice, const void *)) \
+    X(void, vkGetDeviceQueue, (VkDevice, uint32_t, uint32_t, VkQueue *)) \
+    X(VkResult, vkDeviceWaitIdle, (VkDevice)) \
+    X(VkResult, vkCreateWaylandSurfaceKHR, (VkInstance, const VkWaylandSurfaceCreateInfoKHR *, const void *, VkSurfaceKHR *)) \
+    X(void, vkDestroySurfaceKHR, (VkInstance, VkSurfaceKHR, const void *)) \
+    X(VkResult, vkGetPhysicalDeviceSurfaceSupportKHR, (VkPhysicalDevice, uint32_t, VkSurfaceKHR, VkBool32 *)) \
+    X(VkResult, vkGetPhysicalDeviceSurfaceCapabilitiesKHR, (VkPhysicalDevice, VkSurfaceKHR, VkSurfaceCapabilitiesKHR *)) \
+    X(VkResult, vkGetPhysicalDeviceSurfaceFormatsKHR, (VkPhysicalDevice, VkSurfaceKHR, uint32_t *, VkSurfaceFormatKHR *)) \
+    X(VkResult, vkGetPhysicalDeviceSurfacePresentModesKHR, (VkPhysicalDevice, VkSurfaceKHR, uint32_t *, int32_t *)) \
+    X(VkResult, vkCreateSwapchainKHR, (VkDevice, const VkSwapchainCreateInfoKHR *, const void *, VkSwapchainKHR *)) \
+    X(void, vkDestroySwapchainKHR, (VkDevice, VkSwapchainKHR, const void *)) \
+    X(VkResult, vkGetSwapchainImagesKHR, (VkDevice, VkSwapchainKHR, uint32_t *, VkImage *)) \
+    X(VkResult, vkAcquireNextImageKHR, (VkDevice, VkSwapchainKHR, uint64_t, VkSemaphore, VkFence, uint32_t *)) \
+    X(VkResult, vkQueuePresentKHR, (VkQueue, const VkPresentInfoKHR *)) \
+    X(VkResult, vkCreateImage, (VkDevice, const VkImageCreateInfo *, const void *, VkImage *)) \
+    X(void, vkDestroyImage, (VkDevice, VkImage, const void *)) \
+    X(void, vkGetImageMemoryRequirements, (VkDevice, VkImage, VkMemoryRequirements *)) \
+    X(VkResult, vkBindImageMemory, (VkDevice, VkImage, VkDeviceMemory, VkDeviceSize)) \
+    X(VkResult, vkCreateImageView, (VkDevice, const VkImageViewCreateInfo *, const void *, VkImageView *)) \
+    X(void, vkDestroyImageView, (VkDevice, VkImageView, const void *)) \
+    X(VkResult, vkCreateBuffer, (VkDevice, const VkBufferCreateInfo *, const void *, VkBuffer *)) \
+    X(void, vkDestroyBuffer, (VkDevice, VkBuffer, const void *)) \
+    X(void, vkGetBufferMemoryRequirements, (VkDevice, VkBuffer, VkMemoryRequirements *)) \
+    X(VkResult, vkBindBufferMemory, (VkDevice, VkBuffer, VkDeviceMemory, VkDeviceSize)) \
+    X(VkResult, vkAllocateMemory, (VkDevice, const VkMemoryAllocateInfo *, const void *, VkDeviceMemory *)) \
+    X(void, vkFreeMemory, (VkDevice, VkDeviceMemory, const void *)) \
+    X(VkResult, vkMapMemory, (VkDevice, VkDeviceMemory, VkDeviceSize, VkDeviceSize, VkFlags, void **)) \
+    X(void, vkUnmapMemory, (VkDevice, VkDeviceMemory)) \
+    X(VkResult, vkCreateSampler, (VkDevice, const VkSamplerCreateInfo *, const void *, VkSampler *)) \
+    X(void, vkDestroySampler, (VkDevice, VkSampler, const void *)) \
+    X(VkResult, vkCreateShaderModule, (VkDevice, const VkShaderModuleCreateInfo *, const void *, VkShaderModule *)) \
+    X(void, vkDestroyShaderModule, (VkDevice, VkShaderModule, const void *)) \
+    X(VkResult, vkCreateDescriptorSetLayout, (VkDevice, const VkDescriptorSetLayoutCreateInfo *, const void *, VkDescriptorSetLayout *)) \
+    X(void, vkDestroyDescriptorSetLayout, (VkDevice, VkDescriptorSetLayout, const void *)) \
+    X(VkResult, vkCreateDescriptorPool, (VkDevice, const VkDescriptorPoolCreateInfo *, const void *, VkDescriptorPool *)) \
+    X(void, vkDestroyDescriptorPool, (VkDevice, VkDescriptorPool, const void *)) \
+    X(VkResult, vkAllocateDescriptorSets, (VkDevice, const VkDescriptorSetAllocateInfo *, VkDescriptorSet *)) \
+    X(void, vkUpdateDescriptorSets, (VkDevice, uint32_t, const VkWriteDescriptorSet *, uint32_t, const void *)) \
+    X(VkResult, vkCreatePipelineLayout, (VkDevice, const VkPipelineLayoutCreateInfo *, const void *, VkPipelineLayout *)) \
+    X(void, vkDestroyPipelineLayout, (VkDevice, VkPipelineLayout, const void *)) \
+    X(VkResult, vkCreateComputePipelines, (VkDevice, VkPipelineCache, uint32_t, const VkComputePipelineCreateInfo *, const void *, VkPipeline *)) \
+    X(VkResult, vkCreateGraphicsPipelines, (VkDevice, VkPipelineCache, uint32_t, const VkGraphicsPipelineCreateInfo *, const void *, VkPipeline *)) \
+    X(void, vkDestroyPipeline, (VkDevice, VkPipeline, const void *)) \
+    X(VkResult, vkCreateRenderPass, (VkDevice, const VkRenderPassCreateInfo *, const void *, VkRenderPass *)) \
+    X(void, vkDestroyRenderPass, (VkDevice, VkRenderPass, const void *)) \
+    X(VkResult, vkCreateFramebuffer, (VkDevice, const VkFramebufferCreateInfo *, const void *, VkFramebuffer *)) \
+    X(void, vkDestroyFramebuffer, (VkDevice, VkFramebuffer, const void *)) \
+    X(VkResult, vkCreateCommandPool, (VkDevice, const VkCommandPoolCreateInfo *, const void *, VkCommandPool *)) \
+    X(void, vkDestroyCommandPool, (VkDevice, VkCommandPool, const void *)) \
+    X(VkResult, vkAllocateCommandBuffers, (VkDevice, const VkCommandBufferAllocateInfo *, VkCommandBuffer *)) \
+    X(VkResult, vkResetCommandBuffer, (VkCommandBuffer, VkFlags)) \
+    X(VkResult, vkBeginCommandBuffer, (VkCommandBuffer, const VkCommandBufferBeginInfo *)) \
+    X(VkResult, vkEndCommandBuffer, (VkCommandBuffer)) \
+    X(void, vkCmdBindPipeline, (VkCommandBuffer, int32_t, VkPipeline)) \
+    X(void, vkCmdBindDescriptorSets, (VkCommandBuffer, int32_t, VkPipelineLayout, uint32_t, uint32_t, const VkDescriptorSet *, uint32_t, const uint32_t *)) \
+    X(void, vkCmdPushConstants, (VkCommandBuffer, VkPipelineLayout, VkFlags, uint32_t, uint32_t, const void *)) \
+    X(void, vkCmdDispatch, (VkCommandBuffer, uint32_t, uint32_t, uint32_t)) \
+    X(void, vkCmdPipelineBarrier, (VkCommandBuffer, VkFlags, VkFlags, VkFlags, uint32_t, const void *, uint32_t, const VkBufferMemoryBarrier *, uint32_t, const VkImageMemoryBarrier *)) \
+    X(void, vkCmdCopyBufferToImage, (VkCommandBuffer, VkBuffer, VkImage, int32_t, uint32_t, const VkBufferImageCopy *)) \
+    X(void, vkCmdBeginRenderPass, (VkCommandBuffer, const VkRenderPassBeginInfo *, int32_t)) \
+    X(void, vkCmdEndRenderPass, (VkCommandBuffer)) \
+    X(void, vkCmdSetViewport, (VkCommandBuffer, uint32_t, uint32_t, const VkViewport *)) \
+    X(void, vkCmdSetScissor, (VkCommandBuffer, uint32_t, uint32_t, const VkRect2D *)) \
+    X(void, vkCmdDraw, (VkCommandBuffer, uint32_t, uint32_t, uint32_t, uint32_t)) \
+    X(VkResult, vkCreateSemaphore, (VkDevice, const VkSemaphoreCreateInfo *, const void *, VkSemaphore *)) \
+    X(void, vkDestroySemaphore, (VkDevice, VkSemaphore, const void *)) \
+    X(VkResult, vkCreateFence, (VkDevice, const VkFenceCreateInfo *, const void *, VkFence *)) \
+    X(void, vkDestroyFence, (VkDevice, VkFence, const void *)) \
+    X(VkResult, vkWaitForFences, (VkDevice, uint32_t, const VkFence *, VkBool32, uint64_t)) \
+    X(VkResult, vkResetFences, (VkDevice, uint32_t, const VkFence *)) \
+    X(VkResult, vkQueueSubmit, (VkQueue, uint32_t, const VkSubmitInfo *, VkFence)) \
+    X(VkResult, vkQueueWaitIdle, (VkQueue))
 
 } // extern "C"
+
+#define KOI_VK_DECL(ret, name, args) static ret (*name) args = nullptr;
+KOI_VK_FUNCS(KOI_VK_DECL)
+#undef KOI_VK_DECL
+
+static inline bool koi_vk_load() {
+    static void *lib = nullptr;
+    static bool loaded = false;
+    if (loaded)
+        return lib != nullptr;
+    loaded = true;
+    lib = dlopen("libvulkan.so.1", RTLD_LAZY | RTLD_LOCAL);
+    if (!lib)
+        return false;
+#define KOI_VK_SYM(ret, name, args) \
+    name = reinterpret_cast<ret (*) args>(dlsym(lib, #name)); \
+    if (!name) { dlclose(lib); lib = nullptr; return false; }
+    KOI_VK_FUNCS(KOI_VK_SYM)
+#undef KOI_VK_SYM
+    return true;
+}

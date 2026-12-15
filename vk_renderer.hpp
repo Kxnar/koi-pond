@@ -8,7 +8,10 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <dirent.h>
+#include <string>
 #include <vector>
 
 // Embedded SPIR-V shaders generated at build time.
@@ -99,6 +102,30 @@ struct VkContext {
     VkSampler atlas_sampler = VK_NULL_HANDLE;
 
     bool init() {
+        // Avoid loading software lavapipe ICD (~2.5 MB PSS + lp_dma_buf) when hardware ICDs exist.
+        if (!std::getenv("VK_DRIVER_FILES") && !std::getenv("VK_ICD_FILENAMES")) {
+            if (DIR *d = opendir("/usr/share/vulkan/icd.d")) {
+                std::string list;
+                while (dirent *ent = readdir(d)) {
+                    const char *n = ent->d_name;
+                    size_t len = std::strlen(n);
+                    if (len < 6 || std::strcmp(n + len - 5, ".json") != 0)
+                        continue;
+                    if (std::strncmp(n, "lvp_", 4) == 0)
+                        continue;
+                    if (!list.empty())
+                        list += ':';
+                    list += "/usr/share/vulkan/icd.d/";
+                    list += n;
+                }
+                closedir(d);
+                if (!list.empty())
+                    setenv("VK_DRIVER_FILES", list.c_str(), 0);
+            }
+        }
+        if (!koi_vk_load())
+            return false;
+
         VkApplicationInfo app_info{};
         app_info.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
         app_info.pApplicationName = "koi-pond";
@@ -448,12 +475,12 @@ struct VkOutput {
             vkGetPhysicalDeviceSurfacePresentModesKHR(ctx->phys, surface, &pm_count, pms.data());
         int32_t present_mode = VK_PRESENT_MODE_FIFO_KHR;
         for (int32_t pm : pms) {
-            if (pm == VK_PRESENT_MODE_MAILBOX_KHR) {
-                present_mode = VK_PRESENT_MODE_MAILBOX_KHR;
+            if (pm == VK_PRESENT_MODE_IMMEDIATE_KHR) {
+                present_mode = VK_PRESENT_MODE_IMMEDIATE_KHR;
                 break;
             }
-            if (pm == VK_PRESENT_MODE_IMMEDIATE_KHR)
-                present_mode = VK_PRESENT_MODE_IMMEDIATE_KHR;
+            if (pm == VK_PRESENT_MODE_MAILBOX_KHR)
+                present_mode = VK_PRESENT_MODE_MAILBOX_KHR;
         }
 
         uint32_t img_count = std::max(caps.minImageCount, 2u);
@@ -693,7 +720,7 @@ struct VkOutput {
             return false;
         }
 
-        // Stage glyph atlas bytes (recover 0..255 alpha from tmask)
+        // Stage glyph atlas bytes directly from Pond's R8 alpha atlas
         VkBuf staging;
         if (!ctx->create_buffer(size_t(aw) * size_t(ah), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
@@ -705,14 +732,10 @@ struct VkOutput {
         auto *dst = static_cast<uint8_t *>(staging.mapped);
         std::memset(dst, 0, size_t(aw) * size_t(ah));
         for (int c = 33; c < 127; c++) {
-            const auto &g = pond.glyphs[c];
             int x_off = (c - 33) * pond.cw;
-            for (int y = 0; y < pond.ch; y++) {
-                for (int x = 0; x < pond.cw; x++) {
-                    uint16_t tv = g.tmask[y * pond.cw + x];
-                    dst[y * aw + x_off + x] = uint8_t(std::min<int>(255, (tv * 255 + 128) / 256));
-                }
-            }
+            for (int y = 0; y < pond.ch; y++)
+                std::memcpy(dst + size_t(y) * size_t(aw) + size_t(x_off), pond.glyphRow(char(c), y),
+                            size_t(pond.cw));
         }
         // One-time copy staging -> atlas_img
         VkCommandBufferBeginInfo cbbi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr,
@@ -976,7 +999,7 @@ struct VkOutput {
             for (int i = 1; i <= count; i++) {
                 double mx = (spine[i].x + spine[i - 1].x) * .5;
                 double my = (spine[i].y + spine[i - 1].y) * .5;
-                double sr = std::min(radius, L * pond.seg_max_half[i] * 1.12 + half_seg +
+                double sr = std::min(radius, L * PondT::lut().seg_max_half[i] * 1.12 + half_seg +
                                                  std::max(pond.cw, pond.ch));
                 gf.spine_mid_dir[i - 1][0] = float(mx);
                 gf.spine_mid_dir[i - 1][1] = float(my);

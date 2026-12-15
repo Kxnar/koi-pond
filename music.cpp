@@ -3,7 +3,8 @@
 // Send only band levels and rises to the parent. Never use the default recording source.
 #include "spectrum.hpp"
 #include <pulse/pulseaudio.h>
-#include <string>
+#include <cstdio>
+#include <cstring>
 #include <sys/prctl.h>
 #include <unistd.h>
 #include <csignal>
@@ -15,7 +16,7 @@ struct OutputMeter {
     pa_mainloop *loop = pa_mainloop_new();
     pa_context *context = nullptr;
     pa_stream *stream = nullptr;
-    std::string monitor;
+    char monitor[256]{};
     bool failed = false;
 
     void stop() {
@@ -36,10 +37,10 @@ struct OutputMeter {
     }
 
     void watch(const char *name) {
-        if (stream && monitor == name)
+        if (stream && std::strcmp(monitor, name) == 0)
             return;
         stop();
-        monitor = name;
+        std::snprintf(monitor, sizeof monitor, "%s", name);
         pa_sample_spec spec{PA_SAMPLE_S16NE, Spectrum::rate, 1};
         stream = pa_stream_new(context, "Pond ripples", &spec, nullptr);
         // Bound the queue to 250 ms, request one analysis hop per fragment.
@@ -97,7 +98,7 @@ struct OutputMeter {
         if (!stream || pa_stream_get_state(stream) != PA_STREAM_READY)
             return true;
         const char *device = pa_stream_get_device_name(stream);
-        if (!device || monitor != device)
+        if (!device || std::strcmp(monitor, device) != 0)
             return false;
         for (int i = 0; i < 32; i++) {
             const void *data = nullptr;

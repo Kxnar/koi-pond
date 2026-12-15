@@ -1,5 +1,6 @@
-CXXFLAGS += -std=c++17 -O3 -fno-math-errno -fno-trapping-math -Wall -Wextra -fPIC
-CFLAGS += -O3 -Wall -Wextra
+CXXFLAGS += -std=c++17 -O2 -fno-math-errno -fno-trapping-math -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections -Wall -Wextra -fPIC
+CFLAGS += -O2 -ffunction-sections -fdata-sections -Wall -Wextra
+LDFLAGS_MIN := -Wl,--gc-sections -Wl,--as-needed -s
 
 WL_PROTO_DIR := $(shell pkg-config --variable=pkgdatadir wayland-protocols)
 XDG_SHELL_XML := $(WL_PROTO_DIR)/stable/xdg-shell/xdg-shell.xml
@@ -66,29 +67,30 @@ build/pond_blit_vert_spv.h: shaders/pond_blit.vert | build
 build/pond_blit_frag_spv.h: shaders/pond_blit.frag | build
 	$(call SPV_TO_H,pond_blit_frag_spv)
 
-libpond.so: pond.cpp weather.hpp
-	$(CXX) $(CXXFLAGS) -shared $< -o $@ $$(pkg-config --cflags --libs cairo)
+libpond.so: pond.cpp weather.hpp glyph_atlas.hpp
+	$(CXX) $(CXXFLAGS) -shared $< -o $@ $(LDFLAGS_MIN) -ldl
 
 build/koi-music: music.cpp spectrum.hpp beat.hpp | build
-	$(CXX) $(CXXFLAGS) $< -o $@ $$(pkg-config --cflags --libs libpulse fftw3f)
+	$(CXX) $(CXXFLAGS) $$(pkg-config --cflags libpulse) -c $< -o $@.o
+	$(CC) $@.o -o $@ $(LDFLAGS_MIN) $$(pkg-config --libs libpulse) -lm
 
-koi-lock: lock.cpp pond.cpp weather.hpp lock_effects.hpp
-	$(CXX) $(CXXFLAGS) $< -o $@ $$(pkg-config --cflags --libs cairo libpng)
+koi-lock: lock.cpp pond.cpp weather.hpp glyph_atlas.hpp png_min.hpp lock_effects.hpp
+	$(CXX) $(CXXFLAGS) $< -o $@ $(LDFLAGS_MIN) -ldl
 
-koi-wallpaper: wallpaper.cpp pond.cpp weather.hpp local_weather.hpp effects.hpp beat.hpp lock_effects.hpp vk_min.h vk_renderer.hpp $(PROTO_HDRS) $(PROTO_OBJS) $(SPV_HDRS)
+koi-wallpaper: wallpaper.cpp pond.cpp weather.hpp glyph_atlas.hpp png_min.hpp local_weather.hpp effects.hpp beat.hpp lock_effects.hpp vk_min.h vk_renderer.hpp $(PROTO_HDRS) $(PROTO_OBJS) $(SPV_HDRS)
 	$(CXX) $(CXXFLAGS) -Ibuild wallpaper.cpp $(PROTO_OBJS) -o $@ \
-		$$(pkg-config --cflags --libs wayland-client cairo libudev vulkan)
+		$(LDFLAGS_MIN) $$(pkg-config --cflags --libs wayland-client) -ldl
 
 clean:
 	rm -rf build libpond.so koi-lock koi-wallpaper
 
 .PHONY: all clean
 
-build/test-effects: tests/effects.cpp pond.cpp weather.hpp effects.hpp beat.hpp | build
-	$(CXX) $(CXXFLAGS) $< -o $@ $$(pkg-config --cflags --libs cairo)
+build/test-effects: tests/effects.cpp pond.cpp weather.hpp glyph_atlas.hpp effects.hpp beat.hpp | build
+	$(CXX) $(CXXFLAGS) $< -o $@ -ldl
 
 build/test-music: tests/music.cpp spectrum.hpp beat.hpp | build
-	$(CXX) $(CXXFLAGS) $< -o $@ $$(pkg-config --cflags --libs fftw3f)
+	$(CXX) $(CXXFLAGS) $< -o $@
 
 build/test-weather: tests/weather.cpp pond.cpp weather.hpp | build
 	$(CXX) $(CXXFLAGS) $< -o $@

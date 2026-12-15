@@ -1,7 +1,7 @@
 // Hyprlock has its own text renderer. Reuse the pond's grid before rasterization.
 #define KOI_EMBEDDED
-#include <png.h>
 #include "pond.cpp"
+#include "png_min.hpp"
 #include "lock_effects.hpp"
 #include <cstdio>
 #include <ctime>
@@ -103,22 +103,7 @@ static bool allDisplaysAsleep() {
 // Hyprlock can preload images, but starts label commands only after locking.
 // Render from the shared clock without ever sampling the desktop.
 static bool firstFrame(Pond &pond, double t, const uint32_t *colors, const std::string &dir) {
-    std::vector<uint32_t> pixels(pond.w * pond.h);
-    pond.draw(t, colors, pixels.data());
-    for (auto &pixel : pixels)
-        pixel |= 0xff000000u;
-    png_image image{};
-    image.version = PNG_IMAGE_VERSION;
-    image.width = pond.w;
-    image.height = pond.h;
-    image.format = PNG_FORMAT_BGRA;
-    image.flags = PNG_IMAGE_FLAG_FAST;
-    const std::string tmp = dir + "/first.png.tmp." + std::to_string(getpid());
-    if (png_image_write_to_file(&image, tmp.c_str(), 0, pixels.data(), 0, nullptr) &&
-        rename(tmp.c_str(), (dir + "/still.png").c_str()) == 0)
-        return true;
-    unlink(tmp.c_str());
-    return false;
+    return pngmin::write_pond_png_atomic(dir + "/still.png", pond, t, colors);
 }
 
 // A wallpaper cannot receive Wayland input through a lock surface. Hyprlock
@@ -233,7 +218,7 @@ int main(int argc, char **argv) {
     bool loaded_cache = false;
     if (FILE *rf = fopen(cache_path.c_str(), "rb")) {
         uint32_t magic = 0, npaths = 0, nlilies = 0;
-        if (fread(&magic, 4, 1, rf) == 1 && magic == 0x4b4f4932u &&
+        if (fread(&magic, 4, 1, rf) == 1 && magic == 0x4b4f4933u &&
             fread(&npaths, 4, 1, rf) == 1 && npaths == 3) {
             pond.paths.reserve(npaths);
             loaded_cache = true;
@@ -245,7 +230,7 @@ int main(int argc, char **argv) {
                 }
                 Route r;
                 r.samples.resize(n);
-                if (fread(r.samples.data(), sizeof(Vec), n, rf) != n) {
+                if (fread(r.samples.data(), sizeof(VecF), n, rf) != n) {
                     loaded_cache = false;
                     break;
                 }
@@ -267,13 +252,13 @@ int main(int argc, char **argv) {
         pond.prepareLilies();
         std::string tmp = cache_path + ".tmp." + std::to_string(getpid());
         if (FILE *wf = fopen(tmp.c_str(), "wb")) {
-            uint32_t magic = 0x4b4f4932u, npaths = uint32_t(pond.paths.size());
+            uint32_t magic = 0x4b4f4933u, npaths = uint32_t(pond.paths.size());
             fwrite(&magic, 4, 1, wf);
             fwrite(&npaths, 4, 1, wf);
             for (const auto &r : pond.paths) {
                 uint32_t n = uint32_t(r.samples.size());
                 fwrite(&n, 4, 1, wf);
-                fwrite(r.samples.data(), sizeof(Vec), n, wf);
+                fwrite(r.samples.data(), sizeof(VecF), n, wf);
             }
             uint32_t nlilies = uint32_t(pond.lily_specs.size());
             fwrite(&nlilies, 4, 1, wf);
