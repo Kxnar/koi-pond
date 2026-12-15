@@ -30,7 +30,8 @@ struct Interactions {
         bool music;
         double size = 1;
     };
-    std::array<Splash, 4> splashes{};
+    std::array<Splash, EffectFrame::capacity> splashes{};
+    int splashCount = 0;
 
     void point(Vec pos, double now) {
         pointer = pos;
@@ -45,7 +46,11 @@ struct Interactions {
     }
 
     void splash(Splash s) {
-        std::move_backward(splashes.begin(), splashes.end() - 1, splashes.end());
+        // At saturation let existing rings finish their fade.
+        if (splashCount == EffectFrame::capacity)
+            return;
+        auto end = splashes.begin() + splashCount++;
+        std::move_backward(splashes.begin(), end, end + 1);
         splashes.front() = s;
     }
 
@@ -247,7 +252,8 @@ struct Interactions {
         frame.count = 0;
         frame.musicEnabled = cfg.music.enabled;
         frame.flash = 0;
-        for (const auto &s : splashes) {
+        for (int i = 0; i < splashCount; ++i) {
+            const auto &s = splashes[i];
             const auto &style = s.music ? cfg.music : cfg.click;
             double progress = (now - s.birth) / style.duration;
             if (!s.strength || !style.enabled || progress >= 1)
@@ -264,8 +270,10 @@ struct Interactions {
             } else {
                 radius = 12 + (style.radius - 12) * progress * (1.55 - .55 * progress);
             }
+            splashes[frame.count] = s;
             frame.rings[frame.count++] = {s.centre, radius * pond.unit, light};
         }
+        splashCount = frame.count;
     }
 };
 

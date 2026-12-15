@@ -195,7 +195,8 @@ struct Ring {
 };
 struct EffectFrame {
     Trail fish[3];
-    Ring rings[4];
+    static constexpr int capacity = 256;
+    Ring rings[capacity];
     int count;
     bool musicEnabled;
     double flash;
@@ -629,7 +630,7 @@ struct Pond {
             }
         }
         weather.draw(t, cols, rows, pal, [&](int idx, Cell cell) { grid[idx] = cell; });
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < waterRingCount(); i++) {
             Ring ring = waterRing(i, t);
             if (ring.radius > 0)
                 drawRing(ring.centre, ring.radius, ring.light);
@@ -641,8 +642,12 @@ struct Pond {
                                              : colors[Glint];
     }
 
-    // At most two ambient rings overlap. Reuse spare slots for the newest
-    // splashes, displacing ambient rings only when all four slots are needed.
+    int waterRingCount() const {
+        // Keep the four ambient phases when there are only a few splashes.
+        return effects && effects->musicEnabled ? effects->count
+                                                : std::max(4, effects ? effects->count : 0);
+    }
+
     Ring waterRing(int i, double t) const {
         if (effects) {
             if (i < effects->count)

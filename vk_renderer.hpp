@@ -1,5 +1,4 @@
 // Two-pass Vulkan renderer for Koi Pond (compute cell-grid + fullscreen glyph blit).
-// Clear weather only needs 3 fish spines and a 5.4 KB frame upload.
 #pragma once
 
 #include "vk_min.h"
@@ -46,12 +45,12 @@ struct GpuFrame {
     int32_t w, h, cw, ch, cols, rows;
     float unit, t;
     uint32_t pal[18];
-    uint32_t pad_u0, pad_u1;
+    int32_t ring_count, pad_u1;
     float wave_data[31][4];
-    float ring_data[4][4];
     GpuFish fishes[3];
+    float ring_data[EffectFrame::capacity][4];
 };
-static_assert(sizeof(GpuFrame) == 5472, "GpuFrame std430 size mismatch");
+static_assert(sizeof(GpuFrame) == 5408 + 16 * EffectFrame::capacity, "GpuFrame std430 size mismatch");
 
 struct BlitPushConstants {
     int32_t cw, ch, cols;
@@ -904,7 +903,6 @@ struct VkOutput {
         if (ar != VK_SUCCESS && ar != VK_SUBOPTIMAL_KHR)
             return false;
 
-        // Fill GpuFrame (5.4 KB) on CPU (~0.015 ms)
         auto *f = static_cast<GpuFrame *>(frame_buf.mapped);
         f->w = pond.w;
         f->h = pond.h;
@@ -926,7 +924,8 @@ struct VkOutput {
             f->wave_data[i][2] = float(wc.span);
             f->wave_data[i][3] = float(t * .52 + wc.phase0);
         }
-        for (int i = 0; i < 4; i++) {
+        f->ring_count = pond.waterRingCount();
+        for (int i = 0; i < f->ring_count; i++) {
             auto ring = pond.waterRing(i, t);
             f->ring_data[i][0] = float(ring.centre.x);
             f->ring_data[i][1] = float(ring.centre.y);

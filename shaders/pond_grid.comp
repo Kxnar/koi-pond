@@ -46,11 +46,11 @@ layout(std430, binding = 0) readonly buffer FrameBuf {
     float unit;
     float t;
     uint pal[18];
-    uint pad_u0;
+    int ring_count;
     uint pad_u1;
     vec4 wave_data[31]; // x = cx, y = cy, z = span, w = phase
-    vec4 ring_data[4];  // x = cx, y = cy, z = r, w = fade
     FishData fishes[3];
+    vec4 ring_data[];  // centre, radius, fade
 };
 
 layout(std430, binding = 1) readonly buffer LilyBuf {
@@ -141,7 +141,7 @@ void main() {
         cell = lily_cell & 0x7fffffffu;
 
     // 2. Water rings
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < ring_count; i++) {
         vec4 rd = ring_data[i];
         if (rd.w <= 0.0)
             continue;

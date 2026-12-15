@@ -59,11 +59,17 @@ int main() {
     fx.update(pond, cfg, 1.5, 1.5);
     Ring next = pond.waterRing(0, 1.5);
     assert(next.radius > first.radius && next.light < first.light);
+    for (int i = 1; i <= 8; ++i)
+        fx.click(cfg, {55, 66}, 1 + i * .07);
+    fx.update(pond, cfg, 1.58, 1.58);
+    assert(pond.waterRingCount() == 9);
+    assert(pond.waterRing(8, 1.58).radius > next.radius);
     cfg.music.enabled = true;
     for (int i = 0; i < 20; i++)
         fx.music(pond, 1.6, {.8, Spectrum::Bass});
     fx.update(pond, cfg, 1.6, 1.6);
-    assert(fx.frame.count == 4);
+    assert(pond.waterRingCount() == 29);
+    assert(pond.waterRing(28, 1.6).radius > next.radius);
     Ring bass = pond.waterRing(0, 1.6);
     assert(bass.radius > 40 && bass.centre.x == pond.waterRing(1, 1.6).centre.x);
     double flash = fx.frame.flash;
