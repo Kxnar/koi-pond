@@ -146,6 +146,12 @@ struct TomlDoc {
                 return &it->val;
         return nullptr;
     }
+    bool has_section(const std::string &section) const {
+        for (const auto &e : entries)
+            if (e.section == section)
+                return true;
+        return false;
+    }
     std::string get(const std::string &section, const std::string &key) const {
         const std::string *p = find(section, key);
         return p ? *p : std::string();
@@ -212,6 +218,7 @@ struct Config {
     Weather weather;
     std::string place;
     bool animate = true;
+    bool hyprlock = true; // Older configs always published lock artwork.
     double fps = 30.0;
     double speed = 1.0;
     std::string palette = "desktop";
@@ -247,26 +254,19 @@ static bool load_config(const std::string &settings_path, const std::string &the
         err = "Cannot read " + settings_path;
         return false;
     }
-    if (!read_file_str(themes_dir + "/current", raw_theme)) {
-        err = "Cannot read " + themes_dir + "/current";
-        return false;
-    }
-    std::string theme = trim(raw_theme);
-    if (!read_file_str(themes_dir + "/palettes/" + theme + ".toml", raw_palette)) {
-        err = "Cannot read palette for theme " + theme;
-        return false;
-    }
     TomlDoc cfg_doc, pal_doc;
     if (!parse_toml(raw_settings, cfg_doc)) {
         err = "Malformed pond.toml";
         return false;
     }
-    if (!parse_toml(raw_palette, pal_doc)) {
-        err = "Malformed desktop palette";
-        return false;
-    }
     Config c;
-    c.theme = theme;
+    if (const std::string *hl = cfg_doc.find("", "hyprlock")) {
+        if (*hl != "true" && *hl != "false") {
+            err = "Invalid hyprlock";
+            return false;
+        }
+        c.hyprlock = (*hl == "true");
+    }
     std::string anim_s = cfg_doc.get("", "animate");
     if (anim_s == "true")
         c.animate = true;
@@ -290,8 +290,19 @@ static bool load_config(const std::string &settings_path, const std::string &the
         return false;
     }
     std::string preset = c.palette;
-    if (preset == "auto")
-        preset = (theme == "caelus") ? "reference" : "desktop";
+    c.theme = "Original";
+    if (preset == "desktop" || preset == "auto") {
+        if (read_file_str(themes_dir + "/current", raw_theme) &&
+            read_file_str(themes_dir + "/palettes/" + trim(raw_theme) + ".toml", raw_palette) &&
+            parse_toml(raw_palette, pal_doc) && pal_doc.has_section("colors")) {
+            c.theme = trim(raw_theme);
+            if (preset == "auto")
+                preset = c.theme == "caelus" ? "reference" : "desktop";
+        } else {
+            preset = "reference";
+            pal_doc.entries.clear();
+        }
+    }
     if (preset != "reference" && preset != "desktop") {
         err = "Expected auto, reference or desktop";
         return false;
@@ -434,22 +445,24 @@ static bool is_plugged_in() {
     std::string dir_path = get_env("KOI_POWER_SUPPLY_DIR", "/sys/class/power_supply");
     DIR *d = opendir(dir_path.c_str());
     if (!d)
-        return false;
-    bool online = false;
+        return true;
+    bool on_battery = false;
     while (dirent *ent = readdir(d)) {
         if (ent->d_name[0] == '.')
             continue;
         std::string base = dir_path + "/" + ent->d_name;
-        std::string type_s, on_s;
-        if (read_file_str(base + "/type", type_s) && read_file_str(base + "/online", on_s)) {
-            if (trim(type_s) == "Mains" && trim(on_s) == "1") {
-                online = true;
-                break;
-            }
+        std::string type, value;
+        if (!read_file_str(base + "/type", type))
+            continue;
+        if (trim(type) == "Battery") {
+            if (read_file_str(base + "/scope", value) && trim(value) == "Device")
+                continue;
+            if (read_file_str(base + "/status", value) && trim(value) == "Discharging")
+                on_battery = true;
         }
     }
     closedir(d);
-    return online;
+    return !on_battery;
 }
 
 // --- Minimal JSON parser for Hyprland IPC (j/monitors;j/clients) ---
@@ -1351,7 +1364,7 @@ struct App {
     }
 
     void publish_lock() {
-        if (!has_cfg || runtime_dir.empty())
+        if (!has_cfg || !cfg.hyprlock || runtime_dir.empty())
             return;
         std::string koi_rt = runtime_dir + "/koi-pond";
         mkdir(koi_rt.c_str(), 0700);

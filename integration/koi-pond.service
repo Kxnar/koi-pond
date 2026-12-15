@@ -1,13 +1,12 @@
 [Unit]
-Description=ASCII koi pond wallpaper
+Description=Koi Pond wallpaper
 PartOf=graphical-session.target
-After=graphical-session.target
 ConditionEnvironment=WAYLAND_DISPLAY
 
 [Service]
-ExecStart=%h/.local/src/koi-pond/koi-wallpaper
+ExecStart=%h/.local/bin/koi-wallpaper
 Restart=on-failure
 RestartSec=5
 
 [Install]
-WantedBy=hyprland-session.target
+WantedBy=graphical-session.target

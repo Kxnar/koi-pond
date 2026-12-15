@@ -3,13 +3,11 @@ import argparse
 import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+import shutil
 import subprocess
 import tomllib
 
-CONFIG = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config'))
-THEMES = CONFIG / 'desktop-theme'
-SETTINGS = CONFIG / 'koi-pond' / 'pond.toml'
-ROLES = 'water wave glint pad_dark pad rim vein violet pearl pollen ivory scarlet copper gold honey fin silk eye'.split()
+from pond import SETTINGS, ROLES, desktop_palette, plugged_in
 WEATHER = {
     'auto': 'Follow a town or city',
     'nearby': 'Approximate location via ipwho.is · VPNs may change the result.',
@@ -47,16 +45,6 @@ INTERACTIONS = [
 ]
 
 
-def plugged_in():
-    for path in Path('/sys/class/power_supply').glob('*/online'):
-        try:
-            if (path.parent / 'type').read_text().strip() == 'Mains' and path.read_text().strip() == '1':
-                return True
-        except OSError:
-            continue
-    return False
-
-
 def edit(key, value, city=None):
     import tomlkit
     doc = tomlkit.parse(SETTINGS.read_text())
@@ -83,7 +71,7 @@ def edit(key, value, city=None):
 def status(cfg):
     if not cfg['animate']:
         return 'Paused'
-    return 'Enabled on AC' if plugged_in() else 'Still on battery · resumes on AC'
+    return 'Playing' if plugged_in() else 'Still on battery · resumes on AC'
 
 
 def run_settings():
@@ -106,11 +94,12 @@ def run_settings():
             self.title_label = Gtk.Label(xalign=0)
             top.pack_start(self.title_label, True, True, 0)
             self.mode = Gtk.ComboBoxText()
+            self.mode.set_no_show_all(True)
             for key, name in [('auto', 'Auto · follow theme'), ('desktop', 'Desktop colours'), ('reference', 'Original pond')]:
                 self.mode.append(key, name)
             self.mode.connect('changed', lambda w: self.change('palette', w.get_active_id()))
             top.add(self.mode)
-            self.motion = Gtk.ToggleButton(label='Animate on AC')
+            self.motion = Gtk.ToggleButton(label='Animate')
             self.motion.connect('toggled', lambda w: self.change('animate', w.get_active()))
             top.add(self.motion)
             self.sample = Canvas(1536, 864)
@@ -270,6 +259,7 @@ def run_settings():
             try:
                 cfg, theme, colors = read_config()
                 self.title_label.set_markup('<b>Koi Pond</b>   ·   ' + GLib.markup_escape_text(theme))
+                self.mode.set_visible(bool(desktop_palette()[1]))
                 self.mode.set_active_id(cfg['palette'])
                 self.motion.set_active(cfg['animate'])
                 self.note.set_text(status(cfg) + '    ·    Custom colours apply across themes')
@@ -336,13 +326,13 @@ def main():
         run_settings()
         return
     cfg = tomllib.loads(SETTINGS.read_text())
-    theme = (THEMES / 'current').read_text().strip()
+    theme = desktop_palette()[0] if cfg['palette'] != 'reference' else 'Original'
     if args.command != 'status':
         cfg['animate'] = not cfg['animate'] if args.command == 'toggle' else args.command == 'resume'
         edit('animate', cfg['animate'])
     message = f"{status(cfg)} · {theme} · {cfg['palette']}"
     print(message)
-    if args.notify:
+    if args.notify and shutil.which('notify-send'):
         subprocess.run(['notify-send', '-t', '1700', 'Koi Pond', message])
 
 

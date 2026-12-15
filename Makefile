@@ -100,3 +100,29 @@ test: build/test-effects build/test-music build/test-weather
 	./build/test-effects
 	./build/test-music
 	./build/test-weather
+
+# Install for the current user. Keep the renderer, settings and helpers together.
+appdir := $(HOME)/.local/lib/koi-pond
+bindir := $(HOME)/.local/bin
+datadir := $(or $(XDG_DATA_HOME),$(HOME)/.local/share)
+configdir := $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/koi-pond
+modules := koi.py pond.py wallpaper.py fullscreen.py lockscreen.py
+
+install: all
+	install -d "$(appdir)" "$(appdir)/build" "$(bindir)" "$(datadir)/applications" "$(configdir)"
+	install -m755 koi-wallpaper koi-lock integration/koi-pond "$(appdir)/"
+	install -m755 build/koi-music "$(appdir)/build/"
+	install -m644 libpond.so $(modules) "$(appdir)/"
+	ln -sfn ../lib/koi-pond/koi-wallpaper "$(bindir)/koi-wallpaper"
+	ln -sfn ../lib/koi-pond/koi-pond "$(bindir)/koi-pond"
+	install -m644 integration/koi-pond.desktop "$(datadir)/applications/"
+	test -e "$(configdir)/pond.toml" || install -m600 pond.toml "$(configdir)/pond.toml"
+
+uninstall:
+	rm -f "$(bindir)/koi-pond" "$(bindir)/koi-wallpaper" "$(datadir)/applications/koi-pond.desktop"
+	rm -f "$(appdir)/build/koi-music"
+	-rmdir "$(appdir)/build"
+	rm -f $(foreach file,koi-wallpaper koi-lock koi-pond libpond.so $(modules),"$(appdir)/$(file)")
+	-rmdir "$(appdir)"
+
+.PHONY: install uninstall
