@@ -39,7 +39,7 @@ make install
 ~/.local/bin/koi-wallpaper
 ```
 
-The C++ renderer uses Wayland shared memory by default and updates damaged regions. To try the optional Vulkan compute renderer, run `KOI_RENDERER=vulkan ~/.local/bin/koi-wallpaper`. The music helper needs a PulseAudio or PipeWire-Pulse output. The optional `koi-pond gui` colour editor uses GTK 3, GTK Layer Shell, PyGObject, Pycairo and pyudev.
+The C++ renderer uses Wayland shared memory by default and updates damaged regions. To try the optional Vulkan compute renderer, run `KOI_RENDERER=vulkan ~/.local/bin/koi-wallpaper`. The music helper needs a PulseAudio or PipeWire-Pulse output. The optional `koi-pond gui` colour editor uses GTK 3, PyGObject, Pycairo and pyudev.
 
 ## Start at login
 
@@ -63,13 +63,13 @@ Run `koi-pond` for settings. Use **Tab** to switch panels, **↑/↓** to move, 
 
 Edit `~/.config/koi-pond/pond.toml` to change frame rate, speed or individual colours. Changes apply while the wallpaper is running. If set, `XDG_CONFIG_HOME` replaces `~/.config`.
 
-The default palette is self-contained. For an external palette, set `palette = "desktop"`. Koi Pond reads the name from `desktop-theme/current` under the config directory and looks up the roles used in [pond.toml](../pond.toml) in the `[colors]` table of `desktop-theme/palettes/<name>.toml`. Missing theme files fall back to the original colours.
+The default palette is self-contained. For an external palette, set `palette = "desktop"`. Koi Pond reads the name from `desktop-theme/current` under the config directory and looks up the roles used in [pond.toml](../pond.toml) in the `[colors]` table of `desktop-theme/palettes/<name>.toml`. Missing theme files fall back to the original colours. The legacy `auto` option follows the same rule for every theme. To keep the original colours, select `reference`.
 
 ## Weather
 
 Choose **Weather** in settings or run `koi-pond weather snow`. Clear, rain, snow and breeze work offline. Clear is the default. Adjust density from 25% to 200%.
 
-Two optional modes use curl to check [Open-Meteo](https://open-meteo.com/) every 15 minutes while the wallpaper is active. `koi-pond weather auto --city "Paris, FR"` looks up a town. `koi-pond weather nearby` also estimates your location hourly via [ipwho.is](https://ipwhois.io/). The terminal player can reuse the wallpaper’s observation.
+Two optional modes use curl to check [Open-Meteo](https://open-meteo.com/) every 15 minutes while the wallpaper is active. `koi-pond weather auto --city "Paris, FR"` looks up a town. `koi-pond weather nearby` also estimates your location hourly via [ipwho.is](https://ipwhois.io/). The terminal player and settings preview reuse the wallpaper’s observation without Hyprlock or additional network requests.
 
 ## Hyprland and Hyprlock
 
@@ -94,3 +94,5 @@ This keeps your settings. You can also run `make uninstall` in the checkout.
 ## Test
 
 Run `make test` for the renderer, audio analysis and terminal player. With Sway and grim installed, run `tests/smoke.sh` to test a fresh install on a headless display. To test the downloadable archive, run `integration/package.sh` with curl installed, then `tests/smoke.sh build/koi-pond-linux-x86_64.tar.gz`.
+
+Compare two builds with `python3 tests/benchmark.py /path/to/previous/libpond.so ./libpond.so`. This measures CPU rendering at 1920×1080 in four weather modes, alternates the run order and checks the last frame of each run for pixel differences. It excludes compositor and GPU time.

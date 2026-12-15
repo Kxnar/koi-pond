@@ -1,4 +1,5 @@
 """Check the installed menu opens and can edit settings with the keyboard."""
+
 import os
 import pty
 import select
@@ -11,8 +12,9 @@ from pathlib import Path
 config = Path(os.environ['XDG_CONFIG_HOME']) / 'koi-pond/pond.toml'
 master, slave = pty.openpty()
 termios.tcsetwinsize(slave, (24, 80))
-with subprocess.Popen(['koi-pond'], stdin=slave, stdout=slave,
-                      env=dict(os.environ, TERM='xterm-256color')) as app:
+with subprocess.Popen(
+    ['koi-pond'], stdin=slave, stdout=slave, env=dict(os.environ, TERM='xterm-256color')
+) as app:
     try:
         screen = bytearray()
         deadline = time.monotonic() + 5

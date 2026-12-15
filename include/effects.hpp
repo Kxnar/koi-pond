@@ -1,7 +1,8 @@
 #pragma once
 #include "beat.hpp"
+#include "pond.hpp"
 
-namespace {
+namespace koi {
 
 struct SplashSettings {
     bool enabled;

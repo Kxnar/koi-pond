@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Play Koi Pond in the current terminal."""
+
 import argparse
 import ctypes as ct
 import os
-from pathlib import Path
 import select
 import signal
 import sys
@@ -16,7 +16,7 @@ if __name__ == '__main__':
         sys.exit('Koi Pond needs Python 3.11 or newer.')
     sys.dont_write_bytecode = True
 
-from pond import Colors, SETTINGS, lib, read_config
+from pond import DEFAULTS, SETTINGS, Colors, lib, local_weather, read_config
 
 lib.pond_terminal.argtypes = (ct.c_int, ct.c_int)
 lib.pond_terminal.restype = ct.c_void_p
@@ -25,20 +25,12 @@ lib.pond_cells.restype = None
 
 
 def settings():
-    path = SETTINGS if SETTINGS.exists() else Path(__file__).with_name('pond.toml')
+    path = SETTINGS if SETTINGS.exists() else DEFAULTS
     cfg, _, colors = read_config(path)
     weather = cfg['weather']
     mode = weather['mode']
     if mode in ('auto', 'nearby'):
-        # Reuse the wallpaper's observation without starting another network client.
-        runtime = Path(os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}'))
-        mode = 'clear'
-        try:
-            for line in (runtime / 'koi-pond/lock.state').read_text().splitlines():
-                if line.startswith('local '):
-                    _, mode, _ = line.split()
-        except (OSError, ValueError):
-            pass
+        mode, _ = local_weather()
     return colors, cfg['speed'], 1 / cfg['fps'], mode.encode(), weather['density']
 
 
@@ -56,7 +48,7 @@ def draw(cells, previous, cols, water):
         if i != cursor or i % cols == 0:
             output.append(f'\033[{i // cols + 1};{i % cols + 1}H')
         cursor = i + 1
-        rgb = cell & 0xffffff
+        rgb = cell & 0xFFFFFF
         if cell and rgb != ink:
             ink = rgb
             output.append(color(38, rgb))
@@ -70,7 +62,7 @@ def play(fd):
     colors, speed, interval, mode, density = settings()
     size = pond = previous = None
     paused = False
-    elapsed = 0.
+    elapsed = 0.0
     last = time.monotonic()
     reload_at = last + 1
     try:
@@ -103,7 +95,7 @@ def play(fd):
                 cells = buffer[:]
                 draw(cells, previous, cols, colors[0])
                 previous = cells
-            delay = .1 if paused else max(0., now + interval - time.monotonic())
+            delay = 0.1 if paused else max(0.0, now + interval - time.monotonic())
             if select.select([fd], [], [], delay)[0]:
                 keys = os.read(fd, 64)
                 if not keys or any(key in keys for key in b'qQ'):

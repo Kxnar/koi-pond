@@ -1,8 +1,9 @@
 // No compositor, audio server, input device or live lock required.
-#define KOI_EMBEDDED
-#include "../pond.cpp"
-#include "../effects.hpp"
+#include "pond.hpp"
+#include "effects.hpp"
 #include <cassert>
+
+using namespace koi;
 
 // Measure what the renderer draws, including the tail wave and the switch
 // from scripted to steered movement. Test several changes of leader.

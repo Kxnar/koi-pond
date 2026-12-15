@@ -1,8 +1,9 @@
 #pragma once
+#include "scene.hpp"
 
 // Sample the pond clock directly. A paused pond, a new lock process and a
 // settings preview can all draw the same scene without a particle history.
-namespace {
+namespace koi {
 struct Weather {
     enum Mode { Clear, Rain, Snow, Breeze } mode = Clear;
     double density = 1;

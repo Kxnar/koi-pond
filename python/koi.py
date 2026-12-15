@@ -1,14 +1,25 @@
-#!/usr/bin/python3
+"""Koi Pond settings and command-line controls."""
+
 import argparse
-import os
-from pathlib import Path
-from tempfile import NamedTemporaryFile
 import shutil
 import subprocess
 import sys
 import tomllib
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
-from pond import SETTINGS, ROLES, desktop_palette, plugged_in
+from pond import (
+    DEFAULTS,
+    ROLES,
+    SETTINGS,
+    THEMES,
+    WEATHER_STATE,
+    local_weather,
+    plugged_in,
+    read_config,
+    validate,
+)
+
 WEATHER = {
     'auto': 'Follow a town or city',
     'nearby': 'Approximate location via ipwho.is · VPNs may change the result.',
@@ -23,26 +34,39 @@ WEATHER = {
 # so the panel also works with settings from before interactions were added.
 RIPPLES = [
     ('Radius (px)', 'radius', 40, 700, 5),
-    ('Duration (s)', 'duration', .2, 8, .1),
-    ('Brightness', 'intensity', .1, 4, .05),
+    ('Duration (s)', 'duration', 0.2, 8, 0.1),
+    ('Brightness', 'intensity', 0.1, 4, 0.05),
 ]
 INTERACTIONS = [
-    ('follow', 'Follow cursor', [
-        ('Speed (px/s)', 'speed', 60, 1000, 10),
-        ('Spread (px)', 'spread', 30, 400, 5),
-        ('Linger (s)', 'linger', .2, 60, .1),
-    ]),
-    ('chase', 'Chase fish', [
-        ('Every (s)', 'interval', 2, 600, 1),
-        ('Duration (s)', 'duration', 1, 60, .5),
-        ('Speed (px/s)', 'speed', 60, 1000, 10),
-        ('Tail gap (px)', 'gap', 0, 400, 5),
-    ]),
-    ('click', 'Click ripples', RIPPLES + [('Cooldown (s)', 'cooldown', 0, 5, .01)]),
-    ('music', 'Music ripples', RIPPLES + [
-        ('Cooldown (s)', 'cooldown', .1, 5, .01),
-        ('Sensitivity', 'sensitivity', .1, 10, .1),
-    ]),
+    (
+        'follow',
+        'Follow cursor',
+        [
+            ('Speed (px/s)', 'speed', 60, 1000, 10),
+            ('Spread (px)', 'spread', 30, 400, 5),
+            ('Linger (s)', 'linger', 0.2, 60, 0.1),
+        ],
+    ),
+    (
+        'chase',
+        'Chase fish',
+        [
+            ('Every (s)', 'interval', 2, 600, 1),
+            ('Duration (s)', 'duration', 1, 60, 0.5),
+            ('Speed (px/s)', 'speed', 60, 1000, 10),
+            ('Tail gap (px)', 'gap', 0, 400, 5),
+        ],
+    ),
+    ('click', 'Click ripples', RIPPLES + [('Cooldown (s)', 'cooldown', 0, 5, 0.01)]),
+    (
+        'music',
+        'Music ripples',
+        RIPPLES
+        + [
+            ('Cooldown (s)', 'cooldown', 0.1, 5, 0.01),
+            ('Sensitivity', 'sensitivity', 0.1, 10, 0.1),
+        ],
+    ),
 ]
 
 
@@ -52,6 +76,7 @@ def edit(key, value, city=None):
     if wheel not in sys.path and Path(wheel).is_file():
         sys.path.insert(0, wheel)
     import tomlkit
+
     doc = tomlkit.parse(SETTINGS.read_text())
     if key in ROLES:
         overrides = doc.setdefault('overrides', tomlkit.table())
@@ -68,8 +93,10 @@ def edit(key, value, city=None):
         doc[key] = value
     if city:
         doc['weather']['city'] = city
+    text = tomlkit.dumps(doc)
+    validate(text)
     with NamedTemporaryFile('w', dir=SETTINGS.parent, delete=False) as temp:
-        temp.write(tomlkit.dumps(doc))
+        temp.write(text)
     Path(temp.name).replace(SETTINGS)
 
 
@@ -88,9 +115,8 @@ def toggle_follow(cfg):
 def run_settings():
     import curses
     import re
-    from pond import read_config
 
-    defaults = tomllib.loads(Path(__file__).with_name('pond.toml').read_text())
+    defaults = tomllib.loads(DEFAULTS.read_text())
     tabs = ['Pond', 'Tuning', 'Weather', 'Colours']
 
     def rows_for(tab, cfg, colors):
@@ -99,7 +125,7 @@ def run_settings():
             for group, label, _ in INTERACTIONS:
                 yield group + '.enabled', label, cfg.get(group, {}).get('enabled', False), None
             yield 'animate', 'Animation', cfg['animate'], None
-            yield 'speed', 'Swimming speed', cfg['speed'], (.05, 5, .05)
+            yield 'speed', 'Swimming speed', cfg['speed'], (0.05, 5, 0.05)
             yield 'fps', 'Frames per second', cfg['fps'], (1, 60, 1)
             yield 'palette', 'Palette', cfg['palette'], ('auto', 'desktop', 'reference')
         elif tab == 1:
@@ -165,10 +191,14 @@ def run_settings():
                     return
                 continue
             put(1, f'KOI POND    {theme}  ·  {status(cfg)}', curses.A_BOLD)
-            put(3, '  '.join(f'[{i+1} {t}]' if i == tab else f'{i+1} {t}' for i, t in enumerate(tabs)), accent)
+            put(
+                3,
+                '  '.join(f'[{i + 1} {t}]' if i == tab else f'{i + 1} {t}' for i, t in enumerate(tabs)),
+                accent,
+            )
             count = height - 9
             start = max(0, index - count + 1)
-            for i, (_, label, val, _) in enumerate(rows[start:start + count], start):
+            for i, (_, label, val, _) in enumerate(rows[start : start + count], start):
                 if isinstance(val, bool):
                     val = 'On' if val else 'Off'
                 elif isinstance(val, float):
@@ -254,8 +284,8 @@ def run_settings():
 
 
 def run_gui():
-    from pond import Canvas, read_config
-    from wallpaper import Gtk, Gdk, Gio, GLib, watch_files, watch_power
+    from monitors import Gdk, Gio, GLib, Gtk, watch_files, watch_power
+    from pond import Canvas
 
     class Settings(Gtk.Window):
         def __init__(self):
@@ -265,8 +295,13 @@ def run_gui():
             self.set_default_size(935, 900)
             scroll = Gtk.ScrolledWindow()
             self.add(scroll)
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=20,
-                          halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+            box = Gtk.Box(
+                orientation=Gtk.Orientation.VERTICAL,
+                spacing=12,
+                margin=20,
+                halign=Gtk.Align.CENTER,
+                valign=Gtk.Align.CENTER,
+            )
             scroll.add(box)
             top = Gtk.Box(spacing=12)
             box.add(top)
@@ -274,7 +309,11 @@ def run_gui():
             top.pack_start(self.title_label, True, True, 0)
             self.mode = Gtk.ComboBoxText()
             self.mode.set_no_show_all(True)
-            for key, name in [('auto', 'Auto · follow theme'), ('desktop', 'Desktop colours'), ('reference', 'Original pond')]:
+            for key, name in [
+                ('auto', 'Auto · follow theme'),
+                ('desktop', 'Desktop colours'),
+                ('reference', 'Original pond'),
+            ]:
                 self.mode.append(key, name)
             self.mode.connect('changed', lambda w: self.change('palette', w.get_active_id()))
             top.add(self.mode)
@@ -303,9 +342,26 @@ def run_gui():
             grid = Gtk.Grid(column_spacing=12, row_spacing=5)
             colours.add(grid)
             self.buttons = {}
-            labels = ['Water', 'Ripples', 'Rings', 'Leaf shadow', 'Leaf', 'Leaf rim',
-                      'Leaf veins', 'Petals', 'Petal tips', 'Pollen', 'Ivory scales', 'Red scales',
-                      'Copper scales', 'Gold scales', 'Honey scales', 'Fins', 'Scale edge', 'Eyes']
+            labels = [
+                'Water',
+                'Ripples',
+                'Rings',
+                'Leaf shadow',
+                'Leaf',
+                'Leaf rim',
+                'Leaf veins',
+                'Petals',
+                'Petal tips',
+                'Pollen',
+                'Ivory scales',
+                'Red scales',
+                'Copper scales',
+                'Gold scales',
+                'Honey scales',
+                'Fins',
+                'Scale edge',
+                'Eyes',
+            ]
             for i, role in enumerate(ROLES):
                 x, y = (i // 6) * 3, i % 6
                 label = Gtk.Label(label=labels[i], xalign=0, hexpand=True)
@@ -319,35 +375,40 @@ def run_gui():
                 revert.connect('clicked', lambda _, k=role: self.change(k, None))
                 grid.attach(revert, x + 2, y, 1, 1)
                 self.buttons[role] = button, revert
-            self.lock_state = Path(os.environ.get('XDG_RUNTIME_DIR', '/run/user/' + str(os.getuid()))) / 'koi-pond' / 'lock.state'
-            self.conditions = Gio.File.new_for_path(str(self.lock_state)).monitor_file(Gio.FileMonitorFlags.NONE, None)
+            self.conditions = Gio.File.new_for_path(str(WEATHER_STATE)).monitor_file(
+                Gio.FileMonitorFlags.NONE, None
+            )
             self.conditions.connect('changed', lambda *_: self.show_weather())
             self.watchers = watch_files(self.refresh)
             self.power = watch_power(self.refresh)
             self.refresh()
 
         def interactions(self):
-            self.defaults = tomllib.loads(Path(__file__).with_name('pond.toml').read_text())
+            self.defaults = tomllib.loads(DEFAULTS.read_text())
             self.controls = {}
             grid = Gtk.Grid(column_spacing=8, row_spacing=4, margin=10)
             for i, (key, label, fields) in enumerate(INTERACTIONS):
                 button = Gtk.CheckButton(label=label)
                 button.connect('toggled', lambda w, k: self.change(k, w.get_active()), key + '.enabled')
-                grid.attach(button, 0, 2*i, 1, 2)
+                grid.attach(button, 0, 2 * i, 1, 2)
                 controls = {}
                 for col, (name, field, lo, hi, step) in enumerate(fields, 1):
                     spin = Gtk.SpinButton.new_with_range(lo, hi, step)
                     spin.set_numeric(True)
                     spin.set_width_chars(5)
                     spin.set_tooltip_text(f'{name}  ·  {lo}–{hi}')
-                    spin.connect('value-changed', lambda w, k: self.change(k, w.get_value()),
-                                 key + '.' + field)
-                    grid.attach(Gtk.Label(label=name, xalign=0), col, 2*i, 1, 1)
-                    grid.attach(spin, col, 2*i+1, 1, 1)
+                    spin.connect(
+                        'value-changed', lambda w, k: self.change(k, w.get_value()), key + '.' + field
+                    )
+                    grid.attach(Gtk.Label(label=name, xalign=0), col, 2 * i, 1, 1)
+                    grid.attach(spin, col, 2 * i + 1, 1, 1)
                     controls[field] = spin
                 self.controls[key] = button, controls
-            hint = Gtk.Label(label='Applies to the wallpaper and Hyprlock on AC. Music uses all playback audio.',
-                             xalign=0, margin_top=6)
+            hint = Gtk.Label(
+                label='Applies to the wallpaper and Hyprlock on AC. Music uses all playback audio.',
+                xalign=0,
+                margin_top=6,
+            )
             grid.attach(hint, 0, 8, 6, 1)
             return grid
 
@@ -365,7 +426,10 @@ def run_gui():
                     self.city = Gtk.Entry(placeholder_text='Town, country code')
                     self.city.set_tooltip_text('For example, Paris, FR. Press Enter to apply.')
                     self.city.connect('activate', self.set_city)
-                    self.city.connect('changed', lambda w: self.weather_buttons['auto'].set_sensitive(bool(w.get_text().strip())))
+                    self.city.connect(
+                        'changed',
+                        lambda w: self.weather_buttons['auto'].set_sensitive(bool(w.get_text().strip())),
+                    )
                     use = Gtk.Button(label='Use city')
                     use.connect('clicked', self.set_city)
                     location.pack_start(self.city, True, True, 0)
@@ -379,7 +443,9 @@ def run_gui():
             self.density.set_value_pos(Gtk.PositionType.RIGHT)
             self.density.add_mark(100, Gtk.PositionType.BOTTOM, None)
             self.density.connect('format-value', lambda _, v: f'{v:.0f}%')
-            self.density.connect('value-changed', lambda w: self.change('weather.density', w.get_value()/100))
+            self.density.connect(
+                'value-changed', lambda w: self.change('weather.density', w.get_value() / 100)
+            )
             grid.attach(Gtk.Label(label='Density', xalign=0), 0, len(WEATHER), 1, 1)
             grid.attach(self.density, 1, len(WEATHER), 1, 1)
             self.report = Gtk.Label(xalign=0)
@@ -406,15 +472,13 @@ def run_gui():
                 return
             weather = self.weather
             if weather['mode'] in ('auto', 'nearby'):
-                mode, status = 'clear', 'waiting'
-                try:
-                    for line in self.lock_state.read_text().splitlines():
-                        if line.startswith('local '):
-                            _, mode, status = line.split()
-                except (OSError, ValueError):
-                    pass
-                info = {'updated': mode.title(), 'waiting': 'Waiting for conditions',
-                        'unknown-city': 'City not found', 'unavailable': 'Update unavailable'}.get(status, '')
+                mode, status = local_weather()
+                info = {
+                    'updated': mode.title(),
+                    'waiting': 'Waiting for conditions',
+                    'unknown-city': 'City not found',
+                    'unavailable': 'Update unavailable',
+                }.get(status, '')
                 self.report.set_text(f'Open-Meteo  ·  {info}  ·  Every 15 minutes while active')
                 weather = dict(weather, mode=mode)
             else:
@@ -428,7 +492,7 @@ def run_gui():
                 return True
 
         def paint(self, widget, cr):
-            cr.scale(.5, .5)
+            cr.scale(0.5, 0.5)
             cr.set_source_surface(self.sample.image, 0, 0)
             cr.paint()
             return True
@@ -438,7 +502,7 @@ def run_gui():
             try:
                 cfg, theme, colors = read_config()
                 self.title_label.set_markup('<b>Koi Pond</b>   ·   ' + GLib.markup_escape_text(theme))
-                self.mode.set_visible(bool(desktop_palette()[1]))
+                self.mode.set_visible((THEMES / 'current').is_file())
                 self.mode.set_active_id(cfg['palette'])
                 self.motion.set_active(cfg['animate'])
                 self.note.set_text(status(cfg) + '    ·    Custom colours apply across themes')
@@ -484,7 +548,12 @@ def run_gui():
 
 def main():
     parser = argparse.ArgumentParser(description='ASCII koi wallpaper')
-    parser.add_argument('command', nargs='?', default='settings', choices=['settings', 'gui', 'follow', 'cli', 'toggle', 'pause', 'resume', 'status', 'weather'])
+    parser.add_argument(
+        'command',
+        nargs='?',
+        default='settings',
+        choices=['settings', 'gui', 'follow', 'cli', 'toggle', 'pause', 'resume', 'status', 'weather'],
+    )
     parser.add_argument('mode', nargs='?', choices=WEATHER)
     parser.add_argument('--city', help='Town and optional country code for weather auto')
     parser.add_argument('--notify', action='store_true')
@@ -494,7 +563,12 @@ def main():
     if args.command == 'weather':
         if not args.mode:
             parser.error('choose auto, nearby, clear, rain, snow or breeze')
-        if args.mode == 'auto' and not (args.city or tomllib.loads(SETTINGS.read_text()).get('weather', {}).get('city', '')).strip():
+        if (
+            args.mode == 'auto'
+            and not (
+                args.city or tomllib.loads(SETTINGS.read_text()).get('weather', {}).get('city', '')
+            ).strip()
+        ):
             parser.error('set a town with --city first')
         edit('weather.mode', args.mode, args.city)
         print(f'Weather · {args.mode}')
@@ -503,6 +577,7 @@ def main():
         parser.error('a mode is only valid with weather')
     if args.command == 'cli':
         from terminal import run
+
         run()
         return
     if args.command == 'settings':
@@ -514,23 +589,25 @@ def main():
         except (ImportError, ValueError) as error:
             parser.error(f'Cannot open GTK settings ({error}). Run koi-pond for terminal settings.')
         return
-    cfg = tomllib.loads(SETTINGS.read_text())
+    cfg, theme, _ = read_config()
     if args.command == 'follow':
         message = toggle_follow(cfg)
     else:
-        message = animation_command(args.command, cfg)
+        message = animation_command(args.command, cfg, theme)
     print(message)
     if args.notify and shutil.which('notify-send'):
-        subprocess.run(['notify-send', '-t', '1700', 'Koi Pond', message])
+        subprocess.run(['notify-send', '-t', '1700', 'Koi Pond', message], check=False)
 
 
-def animation_command(command, cfg):
-    theme = desktop_palette()[0] if cfg['palette'] != 'reference' else 'Original'
+def animation_command(command, cfg, theme):
     if command != 'status':
         cfg['animate'] = not cfg['animate'] if command == 'toggle' else command == 'resume'
         edit('animate', cfg['animate'])
-    return f"{status(cfg)} · {theme} · {cfg['palette']}"
+    return f'{status(cfg)} · {theme} · {cfg["palette"]}'
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except (OSError, ValueError, KeyError) as error:
+        sys.exit(f'Koi Pond: {SETTINGS}: {error}')

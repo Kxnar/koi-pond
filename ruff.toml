@@ -1,0 +1,10 @@
+target-version = "py311"
+line-length = 110
+
+[format]
+quote-style = "single"
+
+[lint.per-file-ignores]
+# These entry points explain the Python requirement before importing tomllib.
+"install" = ["UP036"]
+"python/terminal.py" = ["UP036"]

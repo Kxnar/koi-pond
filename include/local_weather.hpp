@@ -1,5 +1,13 @@
 #pragma once
+#include "child_pipe.hpp"
+#include "config.hpp"
+#include "events.hpp"
+#include "files.hpp"
+#include "json.hpp"
+#include <sys/stat.h>
+#include <sys/timerfd.h>
 
+namespace koi {
 // A short curl process shares one observation across every output and the lock.
 // No network, file reads or time checks on animation frames.
 struct LocalWeather {
@@ -110,6 +118,23 @@ struct LocalWeather {
         last = now();
     }
 
+    // Share only the resolved effect and its status. No location or lock artwork.
+    void publish(const std::string &runtime, const Config &cfg) const {
+        if (runtime.empty())
+            return;
+        std::string dir = runtime + "/koi-pond";
+        std::string path = dir + "/weather.state";
+        if (cfg.place.empty()) {
+            unlink(path.c_str());
+            return;
+        }
+        mkdir(dir.c_str(), 0700);
+        std::string state = std::string(Weather::names[cfg.weather.mode]) + " " + status + "\n";
+        std::string previous;
+        if (!read_file_str(path, previous) || previous != state)
+            write_file_atomic(path, state.data(), state.size());
+    }
+
     void sync(int epfd, Config &cfg, bool active) {
         if (!cfg.place.empty() && cfg.place != place) {
             fetch.stop();
@@ -150,3 +175,4 @@ struct LocalWeather {
         timerfd_settime(timer, TFD_TIMER_ABSTIME, &alarm, nullptr);
     }
 };
+} // namespace koi

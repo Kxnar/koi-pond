@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Install a source build or an unpacked Linux release for the current user."""
+
 import argparse
 import ctypes
 import os
-from pathlib import Path
 import shutil
 import sys
+from importlib.util import find_spec
+from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 ROOT = Path(__file__).resolve().parent
@@ -16,8 +18,8 @@ CONFIG = Path(os.environ.get('XDG_CONFIG_HOME') or HOME / '.config') / 'koi-pond
 DATA = Path(os.environ.get('XDG_DATA_HOME') or HOME / '.local/share')
 MENU = DATA / 'applications/koi-pond.desktop'
 PLAYER = ['libpond.so', 'pond.py', 'pond.toml', 'terminal.py', 'install', 'LICENSE']
-DESKTOP = ['koi-wallpaper', 'koi-lock', 'build/koi-music', 'koi.py', 'wallpaper.py',
-           'fullscreen.py', 'lockscreen.py', 'koi-pond']
+DESKTOP = ['koi-wallpaper', 'koi-lock', 'build/koi-music', 'koi.py', 'monitors.py', 'koi-pond']
+LEGACY = ['wallpaper.py', 'fullscreen.py', 'lockscreen.py']
 LINKS = {'koi': 'terminal.py', 'koi-wallpaper': 'koi-wallpaper', 'koi-pond': 'koi-pond'}
 WHEEL = 'tomlkit.whl'
 
@@ -33,12 +35,20 @@ def uninstall():
             link.unlink()
     if (APP / 'koi-pond').exists():
         MENU.unlink(missing_ok=True)
-    for name in PLAYER + DESKTOP + [WHEEL]:
+    for name in PLAYER + DESKTOP + LEGACY + [WHEEL]:
         (APP / name).unlink(missing_ok=True)
     for folder in (APP / 'build', APP):
         if folder.is_dir() and not any(folder.iterdir()):
             folder.rmdir()
     print(f'Removed Koi Pond. Settings kept at {CONFIG}')
+
+
+def source_file(name):
+    if name == 'koi-pond':
+        return ROOT / 'integration/koi-pond'
+    if name.endswith('.py') and (ROOT / 'python').is_dir():
+        return ROOT / 'python' / name
+    return ROOT / name
 
 
 def install(cli):
@@ -49,13 +59,9 @@ def install(cli):
         files.extend(DESKTOP)
         if (ROOT / WHEEL).is_file():
             files.append(WHEEL)
-        else:
-            try:
-                import tomlkit
-            except ImportError:
-                sys.exit('Install python3-tomlkit (Arch: python-tomlkit) or use make install-cli.')
-    sources = {name: ROOT / ('integration/koi-pond' if name == 'koi-pond' else name)
-               for name in files}
+        elif find_spec('tomlkit') is None:
+            sys.exit('Install python3-tomlkit (Arch: python-tomlkit) or use make install-cli.')
+    sources = {name: source_file(name) for name in files}
     for source in sources.values():
         if not source.is_file():
             sys.exit(f'Missing {source.name}. From a source checkout, use make install or make install-cli.')
@@ -89,6 +95,10 @@ def install(cli):
 
     print(f'Terminal: {BIN}/koi   (Space to pause, q to quit)')
     if not cli:
+        for name in LEGACY:
+            (APP / name).unlink(missing_ok=True)
+        if WHEEL not in files:
+            (APP / WHEEL).unlink(missing_ok=True)
         MENU.parent.mkdir(parents=True, exist_ok=True)
         entry = (ROOT / 'integration/koi-pond.desktop').read_text()
         command = str(BIN / 'koi-pond').replace('%', '%%')

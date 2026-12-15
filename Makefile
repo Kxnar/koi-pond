@@ -1,4 +1,5 @@
-CXXFLAGS += -std=c++17 -O2 -fno-math-errno -fno-trapping-math -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections -Wall -Wextra -fPIC
+CXXFLAGS += -std=c++17 -O2 -fno-math-errno -fno-trapping-math -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections -Wall -Wextra -fPIC -fvisibility=hidden -fvisibility-inlines-hidden
+CPPFLAGS += -Iinclude -Ibuild
 CFLAGS += -O2 -ffunction-sections -fdata-sections -Wall -Wextra
 LDFLAGS_MIN := -Wl,--gc-sections -Wl,--as-needed -s
 
@@ -56,7 +57,7 @@ build/%.o: build/%.c $(PROTO_HDRS)
 
 define SPV_TO_H
 	glslc -O $< -o $@.spv
-	python3 -c 'import sys; d=open(sys.argv[1],"rb").read(); n=sys.argv[2]; open(sys.argv[3],"w").write(f"static const unsigned char {n}[] = {{" + ",".join(str(b) for b in d) + f"}};\nstatic const unsigned int {n}_len = {len(d)};\n")' $@.spv $(1) $@
+	python3 -c 'import sys; d=open(sys.argv[1],"rb").read(); n=sys.argv[2]; open(sys.argv[3],"w").write(f"inline constexpr unsigned char {n}[] = {{" + ",".join(str(b) for b in d) + f"}};\ninline constexpr unsigned int {n}_len = {len(d)};\n")' $@.spv $(1) $@
 endef
 
 build/pond_grid_comp_spv.h: shaders/pond_grid.comp | build
@@ -68,40 +69,45 @@ build/pond_blit_vert_spv.h: shaders/pond_blit.vert | build
 build/pond_blit_frag_spv.h: shaders/pond_blit.frag | build
 	$(call SPV_TO_H,pond_blit_frag_spv)
 
-libpond.so: pond.cpp weather.hpp glyph_atlas.hpp
-	$(CXX) $(CXXFLAGS) -shared $< -o $@ $(LDFLAGS_MIN) -ldl
+# Share configuration and power detection between the daemon and the Python bindings.
+COMMON := build/config.o build/power.o
+DESKTOP := build/wallpaper.o build/render.o build/wayland.o build/hyprland.o build/lock_bridge.o
+$(DESKTOP): $(PROTO_HDRS) $(SPV_HDRS)
+$(DESKTOP): CPPFLAGS += $(shell pkg-config --cflags wayland-client 2>/dev/null)
 
-build/koi-music: music.cpp spectrum.hpp beat.hpp | build
-	$(CXX) $(CXXFLAGS) $$(pkg-config --cflags libpulse) -c $< -o $@.o
-	$(CC) $@.o -o $@ $(LDFLAGS_MIN) $$(pkg-config --libs libpulse) -lm
+build/%.o: src/%.cpp | build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
-koi-lock: lock.cpp pond.cpp weather.hpp glyph_atlas.hpp png_min.hpp lock_effects.hpp
-	$(CXX) $(CXXFLAGS) $< -o $@ $(LDFLAGS_MIN) -ldl
+libpond.so: build/pond.o $(COMMON)
+	$(CXX) -shared $^ -o $@ $(LDFLAGS_MIN) -ldl
 
-koi-wallpaper: wallpaper.cpp pond.cpp weather.hpp glyph_atlas.hpp png_min.hpp local_weather.hpp effects.hpp beat.hpp lock_effects.hpp vk_min.h vk_renderer.hpp $(PROTO_HDRS) $(PROTO_OBJS) $(SPV_HDRS)
-	$(CXX) $(CXXFLAGS) -Ibuild wallpaper.cpp $(PROTO_OBJS) -o $@ \
-		$(LDFLAGS_MIN) $$(pkg-config --cflags --libs wayland-client) -ldl
+build/music.o: CPPFLAGS += $(shell pkg-config --cflags libpulse 2>/dev/null)
+build/koi-music: build/music.o
+	$(CC) $< -o $@ $(LDFLAGS_MIN) $$(pkg-config --libs libpulse) -lm
+
+koi-lock: build/lock.o
+	$(CXX) $^ -o $@ $(LDFLAGS_MIN) -ldl
+
+koi-wallpaper: $(DESKTOP) $(COMMON) $(PROTO_OBJS)
+	$(CXX) $^ -o $@ $(LDFLAGS_MIN) $$(pkg-config --libs wayland-client) -ldl
 
 clean:
 	rm -rf build libpond.so koi-lock koi-wallpaper
 
 .PHONY: all clean
 
-build/test-effects: tests/effects.cpp pond.cpp weather.hpp glyph_atlas.hpp effects.hpp beat.hpp | build
-	$(CXX) $(CXXFLAGS) $< -o $@ -ldl
+build/test-%: tests/%.cpp | build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -MF $@.d $< -o $@ -ldl
 
-build/test-music: tests/music.cpp spectrum.hpp beat.hpp | build
-	$(CXX) $(CXXFLAGS) $< -o $@
-
-build/test-weather: tests/weather.cpp pond.cpp weather.hpp | build
-	$(CXX) $(CXXFLAGS) $< -o $@
+-include $(wildcard build/*.d)
 
 .PHONY: test
 test: build/test-effects build/test-music build/test-weather libpond.so
 	./build/test-effects
 	./build/test-music
 	./build/test-weather
-	XDG_CONFIG_HOME="$(CURDIR)/build/test-config" python3 tests/terminal.py ./terminal.py
+	PYTHONPATH=python python3 -B tests/config.py
+	XDG_CONFIG_HOME="$(CURDIR)/build/test-config" python3 tests/terminal.py ./python/terminal.py
 
 install-cli: libpond.so
 	python3 install --cli

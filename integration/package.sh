@@ -6,7 +6,7 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 dir=$stage/koi-pond
 mkdir -p "$dir/build"
-cp install koi-wallpaper koi-lock libpond.so pond.toml pond.py terminal.py koi.py wallpaper.py fullscreen.py lockscreen.py LICENSE INTERACTIONS.md "$dir"
+cp install koi-wallpaper koi-lock libpond.so pond.toml python/{pond,terminal,koi,monitors}.py LICENSE INTERACTIONS.md "$dir"
 mkdir "$dir/integration"
 cp integration/koi-pond* integration/README.md "$dir/integration/"
 cp -R protocols "$dir"
