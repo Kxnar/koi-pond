@@ -6,6 +6,12 @@ An animated ASCII wallpaper for Linux. Koi swim between lily pads, the colours a
 
 Works on Wayland compositors with layer-shell support, including Sway and Hyprland. The C++ renderer defaults to a lightweight damage-tracked Wayland SHM backend (set `KOI_RENDERER=vulkan` to opt into the Vulkan compute backend).
 
+## Terminal
+
+Run `koi` in a truecolour terminal. Press **Space** to pause or resume and **q** to quit. Playback is independent of the wallpaper, even on battery.
+
+For just the terminal version, run `make install-cli` from this directory with Make, a C++17 compiler and Python 3.11+ installed. Launch it with `~/.local/bin/koi`. The full install also includes `koi-pond cli`.
+
 ## Install
 
 On Arch Linux, install the dependencies with

@@ -3,7 +3,6 @@ import os
 import re
 import tomllib
 from pathlib import Path
-import cairo
 
 CONFIG = Path(os.environ.get('XDG_CONFIG_HOME', Path.home()/'.config'))
 THEMES = CONFIG/'desktop-theme'
@@ -45,8 +44,8 @@ def desktop_palette():
         return 'Original', {}
 
 
-def read_config():
-    cfg = tomllib.loads(SETTINGS.read_text())
+def read_config(path=SETTINGS):
+    cfg = tomllib.loads(path.read_text())
     preset = cfg['palette']
     theme, desktop = desktop_palette() if preset != 'reference' else ('Original', {})
     if not desktop and preset in ('auto', 'desktop'):
@@ -84,6 +83,7 @@ def read_config():
 
 class Canvas:
     def __init__(self, width, height):
+        import cairo
         self.pixels = (ct.c_uint32*(width*height))()
         self.image = cairo.ImageSurface.create_for_data(self.pixels, cairo.FORMAT_RGB24, width, height)
         self.handle = lib.pond_new(width, height)

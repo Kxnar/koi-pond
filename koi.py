@@ -74,7 +74,181 @@ def status(cfg):
     return 'Playing' if plugged_in() else 'Still on battery · resumes on AC'
 
 
+def toggle_follow(cfg):
+    enabled = not cfg.get('follow', {}).get('enabled', False)
+    edit('follow.enabled', enabled)
+    return 'Follow cursor · ' + ('On' if enabled else 'Off')
+
+
 def run_settings():
+    import curses
+    import re
+    from pond import read_config
+
+    defaults = tomllib.loads(Path(__file__).with_name('pond.toml').read_text())
+    tabs = ['Pond', 'Tuning', 'Weather', 'Colours']
+
+    def rows_for(tab, cfg, colors):
+        # Each row carries its setting, label, current value and adjustment options.
+        if tab == 0:
+            for group, label, _ in INTERACTIONS:
+                yield group + '.enabled', label, cfg.get(group, {}).get('enabled', False), None
+            yield 'animate', 'Animation', cfg['animate'], None
+            yield 'speed', 'Swimming speed', cfg['speed'], (.05, 5, .05)
+            yield 'fps', 'Frames per second', cfg['fps'], (1, 60, 1)
+            yield 'palette', 'Palette', cfg['palette'], ('auto', 'desktop', 'reference')
+        elif tab == 1:
+            for group, label, fields in INTERACTIONS:
+                values = {**defaults[group], **cfg.get(group, {})}
+                for name, field, lo, hi, step in fields:
+                    yield group + '.' + field, label + ' / ' + name, values[field], (lo, hi, step)
+        elif tab == 2:
+            weather = cfg['weather']
+            for mode in WEATHER:
+                label = mode.title()
+                if mode == 'auto':
+                    label += ' / ' + (weather.get('city') or 'Set city')
+                yield 'weather.mode', label, 'Active' if weather['mode'] == mode else '', mode
+            yield 'weather.density', 'Density (%)', weather['density'] * 100, (25, 200, 5)
+        else:
+            for role, rgb in zip(ROLES, colors):
+                label = role.replace('_', ' ').title()
+                if role in cfg.get('overrides', {}):
+                    label += ' *'
+                yield role, label, f'#{rgb:06x}', None
+
+    def panel(screen):
+        curses.set_escdelay(30)
+        curses.curs_set(0)
+        accent = curses.A_BOLD
+        if curses.has_colors():
+            curses.use_default_colors()
+            curses.init_pair(1, curses.COLOR_YELLOW, -1)
+            accent |= curses.color_pair(1)
+
+        def put(y, line, style=0):
+            if 0 <= y < height and width > 4:
+                screen.addnstr(y, 2, line, width - 4, style)
+
+        def prompt(label):
+            value = ''
+            while True:
+                screen.move(height - 2, 0)
+                screen.clrtoeol()
+                put(height - 2, label + value + '_', accent)
+                ch = screen.get_wch()
+                if ch in ('\n', '\r', curses.KEY_ENTER):
+                    return value.strip()
+                if ch in ('\x1b', curses.KEY_RESIZE):
+                    return ''
+                if ch in ('\x7f', '\b', curses.KEY_BACKSPACE):
+                    value = value[:-1]
+                elif isinstance(ch, str) and ch.isprintable() and len(value + label) < width - 5:
+                    value += ch
+
+        tab = index = 0
+        note = ''
+        while True:
+            cfg, theme, colors = read_config()
+            rows = list(rows_for(tab, cfg, colors))
+            height, width = screen.getmaxyx()
+            screen.erase()
+            screen.timeout(750)
+            if height < 10 or width < 42:
+                put(0, 'Resize to 42 × 10 or larger')
+                if screen.getch() in (27, ord('q')):
+                    return
+                continue
+            put(1, f'KOI POND    {theme}  ·  {status(cfg)}', curses.A_BOLD)
+            put(3, '  '.join(f'[{i+1} {t}]' if i == tab else f'{i+1} {t}' for i, t in enumerate(tabs)), accent)
+            count = height - 9
+            start = max(0, index - count + 1)
+            for i, (_, label, val, _) in enumerate(rows[start:start + count], start):
+                if isinstance(val, bool):
+                    val = 'On' if val else 'Off'
+                elif isinstance(val, float):
+                    val = f'{val:g}'
+                marker = '› ' if i == index else '  '
+                size = width - 8 - len(str(val))
+                put(5 + i - start, f'{marker}{label[:size]:<{size}}  {val}', accent if i == index else 0)
+            key, label, value, options = rows[index]
+            hint = 'Space / Enter  toggle'
+            if key == 'weather.mode':
+                hint = 'Enter  ' + WEATHER[options]
+            elif key in ROLES:
+                hint = 'Enter  set hex colour    r  revert    *  custom'
+            elif key == 'palette':
+                hint = 'h/l  cycle palette'
+            elif options:
+                hint = f'h/l  adjust    Enter  type value    {options[0]}–{options[1]}'
+            put(height - 3, note or hint, accent)
+            put(height - 2, 'f follow  q quit  j/k move  Tab switch  ←/→ adjust  Space select')
+            ch = screen.getch()
+            note = ''
+            if ch == -1:
+                continue
+            screen.timeout(-1)
+            if ch in (27, ord('q')):
+                return
+            if ch in (9, curses.KEY_BTAB) or ord('1') <= ch <= ord('4'):
+                if ch in (9, curses.KEY_BTAB):
+                    tab = (tab + (1 if ch == 9 else -1)) % len(tabs)
+                else:
+                    tab = ch - ord('1')
+                index = 0
+            elif ch in (ord('j'), curses.KEY_DOWN, ord('k'), curses.KEY_UP):
+                index = (index + (1 if ch in (ord('j'), curses.KEY_DOWN) else -1)) % len(rows)
+            elif ch in (ord('g'), curses.KEY_HOME, ord('G'), curses.KEY_END):
+                index = 0 if ch in (ord('g'), curses.KEY_HOME) else len(rows) - 1
+            elif ch == ord('f'):
+                note = toggle_follow(read_config()[0])
+            elif ch == ord('r') and key in ROLES:
+                edit(key, None)
+            elif ch in (10, 13, 32, curses.KEY_ENTER, ord('h'), ord('l'), curses.KEY_LEFT, curses.KEY_RIGHT):
+                left = ch in (ord('h'), curses.KEY_LEFT)
+                right = ch in (ord('l'), curses.KEY_RIGHT)
+                direction = int(right) - int(left)
+                if isinstance(value, bool):
+                    edit(key, direction > 0 if direction else not value)
+                elif key == 'palette':
+                    edit(key, options[(options.index(value) + (direction or 1)) % len(options)])
+                elif key == 'weather.mode':
+                    if direction:
+                        continue
+                    if options == 'auto':
+                        city = prompt('Town, country code: ')
+                        if city:
+                            edit(key, options, city)
+                    else:
+                        edit(key, options)
+                elif key in ROLES:
+                    if not direction:
+                        rgb = prompt('Hex colour: ').removeprefix('#')
+                        if re.fullmatch('[0-9a-fA-F]{6}', rgb):
+                            edit(key, '#' + rgb)
+                        elif rgb:
+                            note = 'Use six hex digits'
+                else:
+                    lo, hi, step = options
+                    if direction:
+                        number = min(hi, max(lo, round(value + direction * step, 4)))
+                    else:
+                        raw = prompt(label + ': ')
+                        if not raw:
+                            continue
+                        try:
+                            number = int(raw) if key == 'fps' else float(raw)
+                            if not lo <= number <= hi:
+                                raise ValueError
+                        except ValueError:
+                            note = f'Enter a number from {lo} to {hi}'
+                            continue
+                    edit(key, number / 100 if key == 'weather.density' else number)
+
+    curses.wrapper(panel)
+
+
+def run_gui():
     from pond import Canvas, read_config
     from wallpaper import Gtk, Gdk, Gio, GLib, watch_files, watch_power
 
@@ -305,7 +479,7 @@ def run_settings():
 
 def main():
     parser = argparse.ArgumentParser(description='ASCII koi wallpaper')
-    parser.add_argument('command', nargs='?', default='settings', choices=['settings', 'toggle', 'pause', 'resume', 'status', 'weather'])
+    parser.add_argument('command', nargs='?', default='settings', choices=['settings', 'gui', 'follow', 'cli', 'toggle', 'pause', 'resume', 'status', 'weather'])
     parser.add_argument('mode', nargs='?', choices=WEATHER)
     parser.add_argument('--city', help='Town and optional country code for weather auto')
     parser.add_argument('--notify', action='store_true')
@@ -322,18 +496,32 @@ def main():
         return
     if args.mode:
         parser.error('a mode is only valid with weather')
+    if args.command == 'cli':
+        from terminal import run
+        run()
+        return
     if args.command == 'settings':
         run_settings()
         return
+    if args.command == 'gui':
+        run_gui()
+        return
     cfg = tomllib.loads(SETTINGS.read_text())
-    theme = desktop_palette()[0] if cfg['palette'] != 'reference' else 'Original'
-    if args.command != 'status':
-        cfg['animate'] = not cfg['animate'] if args.command == 'toggle' else args.command == 'resume'
-        edit('animate', cfg['animate'])
-    message = f"{status(cfg)} · {theme} · {cfg['palette']}"
+    if args.command == 'follow':
+        message = toggle_follow(cfg)
+    else:
+        message = animation_command(args.command, cfg)
     print(message)
     if args.notify and shutil.which('notify-send'):
         subprocess.run(['notify-send', '-t', '1700', 'Koi Pond', message])
+
+
+def animation_command(command, cfg):
+    theme = desktop_palette()[0] if cfg['palette'] != 'reference' else 'Original'
+    if command != 'status':
+        cfg['animate'] = not cfg['animate'] if command == 'toggle' else command == 'resume'
+        edit('animate', cfg['animate'])
+    return f"{status(cfg)} · {theme} · {cfg['palette']}"
 
 
 if __name__ == '__main__':

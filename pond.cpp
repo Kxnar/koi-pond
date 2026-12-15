@@ -275,10 +275,12 @@ struct Pond {
         return s;
     }
 
-    Pond(int width, int height, bool with_lilies = true, bool build_routes = true) : w(width), h(height) {
+    struct CellSize { int width, height; };
+    Pond(int width, int height, bool with_lilies = true, bool build_routes = true,
+         CellSize fixed = {0, 0}) : w(width), h(height) {
         unit = std::min(std::min(w, h) / 1080., std::max(w, h) / 1740.);
-        cw = std::max(3, int(std::round(7 * unit)));
-        ch = std::max(5, int(std::round(cw * 1.75)));
+        cw = fixed.width ? fixed.width : std::max(3, int(std::round(7 * unit)));
+        ch = fixed.height ? fixed.height : std::max(5, int(std::round(cw * 1.75)));
         cols = (w + cw - 1) / cw;
         rows = (h + ch - 1) / ch;
         for (int i = 0; i < 31; i++) {
@@ -1110,6 +1112,15 @@ struct Pond {
 extern "C" {
 Pond *pond_new(int w, int h) {
     return new Pond(w, h);
+}
+Pond *pond_terminal(int cols, int rows) {
+    constexpr Pond::CellSize cell{6, 12};
+    return new Pond(cols * cell.width, rows * cell.height, true, true, cell);
+}
+void pond_cells(Pond *pond, double t, const uint32_t *colors, uint32_t *cells) {
+    pond->compose(t, colors);
+    for (const Cell &cell : pond->grid)
+        *cells++ = (uint32_t(cell.ch) << 24) | cell.rgb;
 }
 void pond_weather(Pond *pond, const char *name, double density) {
     Weather weather;
