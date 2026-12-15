@@ -765,11 +765,6 @@ struct Pond {
     }
 
 #ifndef KOI_TEXT_ONLY
-    void drawDamage(double t, const uint32_t *colors, uint32_t *buffer,
-                    std::vector<DamageRect> *damage, bool force_full = false) {
-        drawDamageWithState(t, colors, buffer, previous, old_water, damage, force_full);
-    }
-
     void drawDamageWithState(double t, const uint32_t *colors, uint32_t *buffer,
                              std::vector<Cell> &prev_grid, uint32_t &prev_water,
                              std::vector<DamageRect> *damage, bool force_full = false) {
@@ -829,20 +824,12 @@ struct Pond {
                     int clear_bot = full ? max_j : (prev.ch ? std::min<int>(glyph_ymax[uint8_t(prev.ch)] + 1, max_j) : y1);
                     for (int j = clear_top; j < y0; j++)
                         std::fill_n(buffer + (py0 + j) * w + px, end, water_rgb);
-                    uint32_t fg = cell.rgb;
-                    uint32_t w_rb = water_rgb & 0xff00ffu;
-                    uint32_t w_g = water_rgb & 0xff00u;
-                    uint32_t f_rb = fg & 0xff00ffu;
-                    uint32_t f_g = fg & 0xff00u;
                     for (int j = y0; j < y1; j++) {
                         uint32_t *dst = buffer + (py0 + j) * w + px;
                         const uint8_t *mrow = glyphRow(cell.ch, j);
                         for (int i = 0; i < end; i++) {
                             uint32_t a = mrow[i];
-                            uint32_t t = a + (a >> 7);
-                            uint32_t inv = 256u - t;
-                            dst[i] = (((w_rb * inv + f_rb * t) >> 8) & 0xff00ffu) |
-                                     (((w_g * inv + f_g * t) >> 8) & 0xff00u);
+                            dst[i] = mix256(water_rgb, cell.rgb, a + (a >> 7));
                         }
                     }
                     for (int j = y1; j < clear_bot; j++)
@@ -907,34 +894,8 @@ struct Pond {
     }
 
     void draw(double t, const uint32_t *colors, uint32_t *buffer) {
-        drawDamage(t, colors, buffer, nullptr, false);
-    }
-
-    // Render static lilies onto a transparent ARGB32 (premultiplied) buffer for Hyprlock.
-    void drawLiliesARGB(const uint32_t *colors, uint32_t *buffer) {
-        setPalette(colors);
-        prepareGlyphs();
-        resolveLilies();
-        std::memset(buffer, 0, size_t(w) * size_t(h) * sizeof(uint32_t));
-        uint32_t water_rgb = pal[Water];
-        for (const auto &lc : lily_cells) {
-            int y = lc.idx / cols;
-            int x = lc.idx % cols;
-            int py0 = y * ch;
-            int px = x * cw;
-            int max_j = std::min(ch, h - py0);
-            int end = std::min(cw, w - px);
-            uint32_t fg = lc.cell.rgb;
-            for (int j = 0; j < max_j; j++) {
-                uint32_t *dst = buffer + (py0 + j) * w + px;
-                const uint8_t *mrow = glyphRow(lc.cell.ch, j);
-                for (int i = 0; i < end; i++) {
-                    uint32_t a = mrow[i];
-                    dst[i] = 0xff000000u | mix256(water_rgb, fg, a + (a >> 7));
-                }
-            }
-        }
+        drawDamageWithState(t, colors, buffer, previous, old_water, nullptr);
     }
 #endif
 };
-} // namespace
+} // namespace koi

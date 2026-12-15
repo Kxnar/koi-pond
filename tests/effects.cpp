@@ -35,7 +35,23 @@ static void chaseMotion(int fps, int width, int height) {
     }
 }
 
+// Check packed colour arithmetic against independent channel interpolation.
+static void checkBlend() {
+    for (uint32_t a : {0x000000u, 0xffffffu, 0xff00ffu, 0x782193u}) {
+        for (uint32_t b : {0x000000u, 0xffffffu, 0x00ff00u, 0x129762u}) {
+            for (unsigned t = 0; t <= 256; ++t) {
+                uint32_t rgb = mix256(a, b, t);
+                for (int shift : {0, 8, 16}) {
+                    unsigned from = (a >> shift) & 255, to = (b >> shift) & 255;
+                    assert(((rgb >> shift) & 255) == (from * (256 - t) + to * t) / 256);
+                }
+            }
+        }
+    }
+}
+
 int main() {
+    checkBlend();
     chaseMotion(30, 1920, 1080);
     chaseMotion(15, 1080, 1920);
     Pond pond(1920, 1080);

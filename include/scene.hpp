@@ -72,10 +72,12 @@ inline double hash(int x, int y) {
     return (v ^ (v >> 15)) * (1.0 / 4294967296.);
 }
 inline uint32_t mix256(uint32_t a, uint32_t b, uint32_t t) {
-    constexpr uint32_t mask = 0xff00ff;
-    uint32_t inv = 256u - t;
-    return (((((a & mask) * inv + (b & mask) * t) >> 8) & mask) |
-            ((((a & 0xff00u) * inv + (b & 0xff00u) * t) >> 8) & 0xff00u));
+    // a * (256 - t) + b * t, with one multiply per pair of packed channels.
+    auto blend = [=](uint32_t mask) {
+        uint32_t base = a & mask;
+        return (((base << 8) + ((b & mask) - base) * t) >> 8) & mask;
+    };
+    return blend(0xff00ffu) | blend(0xff00u);
 }
 inline uint32_t mix(uint32_t a, uint32_t b, double k) {
     return mix256(a, b, uint32_t(int(clamp(k) * 256)));
