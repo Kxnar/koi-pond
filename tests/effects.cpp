@@ -82,7 +82,7 @@ int main() {
     cfg = {};
     cfg.follow = true;
     Vec target{960, 540};
-    fx = {};
+    fx = Interactions();
     fx.point(target, 0);
     for (int i = 0; i < 90; i++)
         fx.update(pond, cfg, i / 30., i / 30.);
@@ -96,7 +96,7 @@ int main() {
     cfg.chase = true;
     cfg.interval = 25;
     cfg.duration = 4;
-    fx = {};
+    fx = Interactions();
     for (int i = 0; i <= 75 * 30; i++) {
         double t = i / 30.;
         fx.update(pond, cfg, t, t);
