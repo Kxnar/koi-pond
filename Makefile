@@ -69,6 +69,9 @@ build/pond_blit_vert_spv.h: shaders/pond_blit.vert | build
 build/pond_blit_frag_spv.h: shaders/pond_blit.frag | build
 	$(call SPV_TO_H,pond_blit_frag_spv)
 
+# Optimise the two frame rendering paths without growing the other binaries.
+build/pond.o build/render.o: CXXFLAGS += -O3
+
 # Share configuration and power detection between the daemon and the Python bindings.
 COMMON := build/config.o build/power.o
 DESKTOP := build/wallpaper.o build/render.o build/wayland.o build/hyprland.o build/lock_bridge.o
