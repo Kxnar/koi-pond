@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 import shutil
 import subprocess
+import sys
 import tomllib
 
 from pond import SETTINGS, ROLES, desktop_palette, plugged_in
@@ -46,6 +47,10 @@ INTERACTIONS = [
 
 
 def edit(key, value, city=None):
+    # The Linux archive includes the unmodified pure-Python wheel.
+    wheel = str(Path(__file__).with_name('tomlkit.whl'))
+    if wheel not in sys.path and Path(wheel).is_file():
+        sys.path.insert(0, wheel)
     import tomlkit
     doc = tomlkit.parse(SETTINGS.read_text())
     if key in ROLES:
@@ -504,7 +509,10 @@ def main():
         run_settings()
         return
     if args.command == 'gui':
-        run_gui()
+        try:
+            run_gui()
+        except (ImportError, ValueError) as error:
+            parser.error(f'Cannot open GTK settings ({error}). Run koi-pond for terminal settings.')
         return
     cfg = tomllib.loads(SETTINGS.read_text())
     if args.command == 'follow':

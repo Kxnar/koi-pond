@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Play Koi Pond in the current terminal."""
+import argparse
 import ctypes as ct
 import os
 from pathlib import Path
@@ -11,6 +12,8 @@ import time
 import tty
 
 if __name__ == '__main__':
+    if sys.version_info < (3, 11):
+        sys.exit('Koi Pond needs Python 3.11 or newer.')
     sys.dont_write_bytecode = True
 
 from pond import Colors, SETTINGS, lib, read_config
@@ -132,4 +135,10 @@ def run():
 
 
 if __name__ == '__main__':
-    run()
+    argparse.ArgumentParser(
+        description='Play Koi Pond in a truecolour terminal. Space pauses or resumes, q quits.'
+    ).parse_args()
+    try:
+        run()
+    except (OSError, KeyError, ValueError) as error:
+        sys.exit(f'Koi Pond: {error}')

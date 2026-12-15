@@ -1780,7 +1780,7 @@ int main(int, char **argv) {
 
     app.display = wl_display_connect(nullptr);
     if (!app.display) {
-        std::fprintf(stderr, "Failed to connect to Wayland display.\n");
+        std::fprintf(stderr, "Start koi-wallpaper inside a Wayland session, or run koi in a terminal.\n");
         return 1;
     }
     app.registry = wl_display_get_registry(app.display);
@@ -1788,7 +1788,7 @@ int main(int, char **argv) {
     wl_display_roundtrip(app.display);
 
     if (!app.compositor || !app.shm || !app.layer_shell) {
-        std::fprintf(stderr, "Missing required Wayland globals (compositor/shm/layer-shell).\n");
+        std::fprintf(stderr, "Koi Pond needs a Wayland compositor with wlr-layer-shell (e.g. Sway or Hyprland). Try koi in a terminal.\n");
         return 1;
     }
 

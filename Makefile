@@ -6,7 +6,8 @@ WL_PROTO_DIR := $(shell pkg-config --variable=pkgdatadir wayland-protocols 2>/de
 XDG_SHELL_XML := $(WL_PROTO_DIR)/stable/xdg-shell/xdg-shell.xml
 XDG_OUTPUT_XML := $(WL_PROTO_DIR)/unstable/xdg-output/xdg-output-unstable-v1.xml
 CURSOR_XML := $(WL_PROTO_DIR)/staging/cursor-shape/cursor-shape-v1.xml
-TABLET_XML := $(WL_PROTO_DIR)/stable/tablet/tablet-v2.xml
+TABLET_XML := $(firstword $(wildcard $(WL_PROTO_DIR)/stable/tablet/tablet-v2.xml \
+                                     $(WL_PROTO_DIR)/unstable/tablet/tablet-unstable-v2.xml))
 LAYER_SHELL_XML := protocols/wlr-layer-shell-unstable-v1.xml
 
 PROTO_HDRS := build/cursor-shape-v1-client-protocol.h \
@@ -102,35 +103,13 @@ test: build/test-effects build/test-music build/test-weather libpond.so
 	./build/test-weather
 	XDG_CONFIG_HOME="$(CURDIR)/build/test-config" python3 tests/terminal.py ./terminal.py
 
-# Install for the current user. Keep the renderer, settings and helpers together.
-appdir := $(HOME)/.local/lib/koi-pond
-bindir := $(HOME)/.local/bin
-datadir := $(or $(XDG_DATA_HOME),$(HOME)/.local/share)
-configdir := $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/koi-pond
-modules := koi.py pond.toml wallpaper.py fullscreen.py lockscreen.py
-
 install-cli: libpond.so
-	install -d "$(appdir)" "$(bindir)" "$(configdir)"
-	install -m644 libpond.so pond.py "$(appdir)/"
-	install -m755 terminal.py "$(appdir)/"
-	ln -sfn ../lib/koi-pond/terminal.py "$(bindir)/koi"
-	test -e "$(configdir)/pond.toml" || install -m600 pond.toml "$(configdir)/pond.toml"
+	python3 install --cli
 
-install: all install-cli
-	install -d "$(appdir)/build" "$(datadir)/applications"
-	install -m755 koi-wallpaper koi-lock integration/koi-pond "$(appdir)/"
-	install -m755 build/koi-music "$(appdir)/build/"
-	install -m644 $(modules) "$(appdir)/"
-	ln -sfn ../lib/koi-pond/koi-wallpaper "$(bindir)/koi-wallpaper"
-	ln -sfn ../lib/koi-pond/koi-pond "$(bindir)/koi-pond"
-	install -m644 integration/koi-pond.desktop "$(datadir)/applications/"
+install: all
+	python3 install
 
 uninstall:
-	rm -f "$(bindir)/koi"
-	rm -f "$(bindir)/koi-pond" "$(bindir)/koi-wallpaper" "$(datadir)/applications/koi-pond.desktop"
-	rm -f "$(appdir)/build/koi-music"
-	-rmdir "$(appdir)/build" 2>/dev/null
-	rm -f $(foreach file,koi-wallpaper koi-lock koi-pond libpond.so terminal.py pond.py $(modules),"$(appdir)/$(file)")
-	-rmdir "$(appdir)"
+	python3 install --uninstall
 
 .PHONY: install install-cli uninstall
