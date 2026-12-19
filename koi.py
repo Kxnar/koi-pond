@@ -4,7 +4,9 @@ import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 import shutil
+import signal
 import subprocess
+import time
 import tomllib
 
 from pond import SETTINGS, ROLES, desktop_palette, plugged_in
@@ -80,6 +82,66 @@ def toggle_follow(cfg):
     return 'Follow cursor · ' + ('On' if enabled else 'Off')
 
 
+def wallpapers():
+    # Match this desktop session only, not another login or a nested compositor.
+    keys = 'WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR'
+    found = []
+    for proc in Path('/proc').glob('[0-9]*'):
+        try:
+            if (proc / 'comm').read_text().strip() != 'koi-wallpaper':
+                continue
+            env = dict(item.split('=', 1) for item in
+                       (proc / 'environ').read_bytes().decode(errors='replace').split('\0') if '=' in item)
+        except OSError:
+            continue
+        if all(env.get(key) == os.environ.get(key) for key in keys):
+            found.append(int(proc.name))
+    return found
+
+
+def stop_wallpapers():
+    # A stuck wallpaper may ignore SIGTERM.
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for pid in wallpapers():
+            try:
+                os.kill(pid, sig)
+            except ProcessLookupError:
+                pass
+        end = time.monotonic() + 2
+        while wallpapers():
+            if time.monotonic() > end:
+                break
+            time.sleep(.05)
+        else:
+            return
+
+
+def restart():
+    def service(*args):
+        return subprocess.run(['systemctl', '--user', *args, 'koi-pond.service'],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+    if not os.environ.get('WAYLAND_DISPLAY'):
+        return 'Restart failed · no Wayland session'
+    if shutil.which('systemctl') and (service('is-active') or service('is-enabled')):
+        service('stop')
+        stop_wallpapers()
+        started = service('start')
+    else:
+        stop_wallpapers()
+        try:
+            child = subprocess.Popen([Path(__file__).resolve().with_name('koi-wallpaper')],
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL, start_new_session=True)
+            child.wait(timeout=.5)
+            started = False
+        except subprocess.TimeoutExpired:
+            started = True
+        except OSError:
+            started = False
+    return 'Wallpaper restarted' if started else 'Restart failed · run koi-wallpaper to see why'
+
+
 def run_settings():
     import curses
     import re
@@ -97,6 +159,7 @@ def run_settings():
             yield 'speed', 'Swimming speed', cfg['speed'], (.05, 5, .05)
             yield 'fps', 'Frames per second', cfg['fps'], (1, 60, 1)
             yield 'palette', 'Palette', cfg['palette'], ('auto', 'desktop', 'reference')
+            yield 'restart', 'Restart wallpaper', '', None
         elif tab == 1:
             for group, label, fields in INTERACTIONS:
                 values = {**defaults[group], **cfg.get(group, {})}
@@ -175,6 +238,8 @@ def run_settings():
             hint = 'Space / Enter  toggle'
             if key == 'weather.mode':
                 hint = 'Enter  ' + WEATHER[options]
+            elif key == 'restart':
+                hint = 'Enter  restart if the pond is stuck'
             elif key in ROLES:
                 hint = 'Enter  set hex colour    r  revert    *  custom'
             elif key == 'palette':
@@ -208,7 +273,10 @@ def run_settings():
                 left = ch in (ord('h'), curses.KEY_LEFT)
                 right = ch in (ord('l'), curses.KEY_RIGHT)
                 direction = int(right) - int(left)
-                if isinstance(value, bool):
+                if key == 'restart':
+                    if not direction:
+                        note = restart()
+                elif isinstance(value, bool):
                     edit(key, direction > 0 if direction else not value)
                 elif key == 'palette':
                     edit(key, options[(options.index(value) + (direction or 1)) % len(options)])
@@ -276,6 +344,10 @@ def run_gui():
             self.motion = Gtk.ToggleButton(label='Animate')
             self.motion.connect('toggled', lambda w: self.change('animate', w.get_active()))
             top.add(self.motion)
+            again = Gtk.Button(label='Restart')
+            again.set_tooltip_text('Restart the wallpaper if it is stuck')
+            again.connect('clicked', lambda *_: self.note.set_text(restart()))
+            top.add(again)
             self.sample = Canvas(1536, 864)
             self.preview = Gtk.DrawingArea()
             self.preview.set_size_request(768, 432)
@@ -479,7 +551,7 @@ def run_gui():
 
 def main():
     parser = argparse.ArgumentParser(description='ASCII koi wallpaper')
-    parser.add_argument('command', nargs='?', default='settings', choices=['settings', 'gui', 'follow', 'cli', 'toggle', 'pause', 'resume', 'status', 'weather'])
+    parser.add_argument('command', nargs='?', default='settings', choices=['settings', 'gui', 'follow', 'cli', 'toggle', 'pause', 'resume', 'restart', 'status', 'weather'])
     parser.add_argument('mode', nargs='?', choices=WEATHER)
     parser.add_argument('--city', help='Town and optional country code for weather auto')
     parser.add_argument('--notify', action='store_true')
@@ -509,6 +581,8 @@ def main():
     cfg = tomllib.loads(SETTINGS.read_text())
     if args.command == 'follow':
         message = toggle_follow(cfg)
+    elif args.command == 'restart':
+        message = restart()
     else:
         message = animation_command(args.command, cfg)
     print(message)

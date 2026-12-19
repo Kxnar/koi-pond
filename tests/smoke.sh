@@ -54,8 +54,12 @@ grim "$root/d.png"
 cmp "$root/c.png" "$root/d.png"
 make -s install
 koi-pond status | grep Paused
+koi-pond restart | grep 'Wallpaper restarted'
+if kill -0 "$wall" 2>/dev/null; then echo 'Old wallpaper still running'; exit 1; fi
+wait "$wall" || true
+wall=$(pgrep -nf "$HOME/.local/lib/koi-pond/koi-wallpaper")
+koi-pond resume
 kill "$wall"
-wait "$wall"
 unset wall
 
 mkdir "$KOI_POWER_SUPPLY_DIR/BAT0"

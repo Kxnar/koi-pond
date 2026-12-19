@@ -29,7 +29,7 @@ make install
 ~/.local/bin/koi-wallpaper
 ```
 
-Stop any other wallpaper program first. Open **Koi Pond** from your app menu or run `~/.local/bin/koi-pond` to change colours and pause animation.
+Stop any other wallpaper program first. Open **Koi Pond** from your app menu or run `~/.local/bin/koi-pond` to change colours and pause animation. If the wallpaper gets stuck, choose **Restart wallpaper** there or run `koi-pond restart`.
 
 Choose rain, snow or a breeze in **Koi Pond → Weather**. Adjust the density from 25% to 200% or select **Clear** to turn weather off (the default). You can also run `koi-pond weather snow`.
 

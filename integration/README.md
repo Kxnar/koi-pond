@@ -26,7 +26,7 @@ Alternatively, [koi-pond.service](koi-pond.service) is a user unit for sessions 
 
 ## Controls
 
-Run `koi-pond` for the colour editor. Bind `koi-pond toggle` to any shortcut, or use `pause`, `resume` and `status`. Add `--notify` for a notification if notify-send is installed.
+Run `koi-pond` for the colour editor. Bind `koi-pond toggle` to any shortcut, or use `pause`, `resume` and `status`. If the wallpaper gets stuck, `koi-pond restart` restarts it, through the systemd user service if you use it. Add `--notify` for a notification if notify-send is installed.
 
 Edit `~/.config/koi-pond/pond.toml` to change frame rate, speed or individual colours. Changes apply while the wallpaper is running. If set, `XDG_CONFIG_HOME` replaces `~/.config`.
 

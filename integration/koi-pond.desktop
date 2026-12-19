@@ -7,8 +7,12 @@ Exec=koi-pond
 Terminal=true
 Categories=Settings;DesktopSettings;
 Keywords=wallpaper;pond;fish;animation;ASCII;
-Actions=Toggle;
+Actions=Toggle;Restart;
 
 [Desktop Action Toggle]
 Name=Toggle animation
 Exec=koi-pond toggle --notify
+
+[Desktop Action Restart]
+Name=Restart wallpaper
+Exec=koi-pond restart --notify
