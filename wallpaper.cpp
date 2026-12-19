@@ -898,6 +898,7 @@ struct App {
     double clock_elapsed = 0.0;
     double clock_mono = 0.0;
     double clock_speed = 0.0;
+    double paused_at = 0.0;
     bool animating = false;
 
     double current_t(double now = -1.0) const {
@@ -910,9 +911,16 @@ struct App {
 
     void sync_clock() {
         double now = mono_now();
+        double speed = (has_cfg && ac && cfg.animate) ? cfg.speed : 0.0;
         clock_elapsed = current_t(now);
+        if (clock_speed > 0 && speed <= 0)
+            paused_at = now;
+        else if (clock_speed <= 0 && speed > 0)
+            for (auto &o : outputs)
+                if (o->effects)
+                    o->effects->skip(now - paused_at);
         clock_mono = now;
-        clock_speed = (has_cfg && ac && cfg.animate) ? cfg.speed : 0.0;
+        clock_speed = speed;
     }
 
     // Hyprland covered / DPMS-off outputs

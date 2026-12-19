@@ -107,6 +107,8 @@ def play(fd):
                     return
                 if b' ' in keys:
                     paused = not paused
+                    # The wait before this key belongs to the old state.
+                    last = time.monotonic()
     finally:
         lib.pond_free(pond)
 

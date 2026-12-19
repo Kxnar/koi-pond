@@ -33,6 +33,19 @@ struct Interactions {
     std::array<Splash, EffectFrame::capacity> splashes{};
     int splashCount = 0;
 
+    // Leave out time spent paused so chases, rings and steering carry on
+    // from the pose on screen instead of catching up in one frame.
+    void skip(double paused) {
+        moved += paused;
+        clicked += paused;
+        if (last >= 0)
+            last += paused;
+        if (start >= 0)
+            start += paused;
+        for (int i = 0; i < splashCount; ++i)
+            splashes[i].birth += paused;
+    }
+
     void point(Vec pos, double now) {
         pointer = pos;
         moved = now;

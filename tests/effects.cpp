@@ -6,7 +6,8 @@
 
 // Measure what the renderer draws, including the tail wave and the switch
 // from scripted to steered movement. Test several changes of leader.
-static void chaseMotion(int fps, int width, int height) {
+// Pausing, even often, must not change how the fish move.
+static void chaseMotion(int fps, int width, int height, double pause = 0) {
     Pond pond(width, height);
     EffectSettings cfg;
     cfg.chase = true;
@@ -14,9 +15,14 @@ static void chaseMotion(int fps, int width, int height) {
     pond.effects = &fx.frame;
     Vec previous[3]{};
     double speed[3]{};
+    double paused = 0;
     for (int f = 0; f < 6 * cfg.interval * fps; ++f) {
         double t = double(f) / fps;
-        fx.update(pond, cfg, t, t);
+        if (pause && f % 47 == 46) {
+            fx.skip(pause);
+            paused += pause;
+        }
+        fx.update(pond, cfg, t, t + paused);
         for (int id = 0; id < 3; ++id) {
             Vec spine[segments + 1], directions[segments + 1];
             pond.buildSpine(id, t, pond.tailBeat(id, t), sizes[id] * pond.unit, spine, directions);
@@ -37,6 +43,8 @@ static void chaseMotion(int fps, int width, int height) {
 int main() {
     chaseMotion(30, 1920, 1080);
     chaseMotion(15, 1080, 1920);
+    chaseMotion(30, 1920, 1080, .4);
+    chaseMotion(30, 1920, 1080, 600);
     Pond pond(1920, 1080);
     EffectSettings cfg;
     assert(!cfg.any());
