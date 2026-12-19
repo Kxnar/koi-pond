@@ -1,8 +1,9 @@
 // No compositor, audio server, input device or live lock required.
-#define KOI_EMBEDDED
-#include "../pond.cpp"
-#include "../effects.hpp"
+#include "pond.hpp"
+#include "effects.hpp"
 #include <cassert>
+
+using namespace koi;
 
 // Measure what the renderer draws, including the tail wave and the switch
 // from scripted to steered movement. Test several changes of leader.
@@ -40,7 +41,23 @@ static void chaseMotion(int fps, int width, int height, double pause = 0) {
     }
 }
 
+// Check packed colour arithmetic against independent channel interpolation.
+static void checkBlend() {
+    for (uint32_t a : {0x000000u, 0xffffffu, 0xff00ffu, 0x782193u}) {
+        for (uint32_t b : {0x000000u, 0xffffffu, 0x00ff00u, 0x129762u}) {
+            for (unsigned t = 0; t <= 256; ++t) {
+                uint32_t rgb = mix256(a, b, t);
+                for (int shift : {0, 8, 16}) {
+                    unsigned from = (a >> shift) & 255, to = (b >> shift) & 255;
+                    assert(((rgb >> shift) & 255) == (from * (256 - t) + to * t) / 256);
+                }
+            }
+        }
+    }
+}
+
 int main() {
+    checkBlend();
     chaseMotion(30, 1920, 1080);
     chaseMotion(15, 1080, 1920);
     chaseMotion(30, 1920, 1080, .4);
@@ -96,7 +113,7 @@ int main() {
     cfg = {};
     cfg.follow = true;
     Vec target{960, 540};
-    fx = {};
+    fx = Interactions();
     fx.point(target, 0);
     for (int i = 0; i < 90; i++)
         fx.update(pond, cfg, i / 30., i / 30.);
@@ -110,7 +127,7 @@ int main() {
     cfg.chase = true;
     cfg.interval = 25;
     cfg.duration = 4;
-    fx = {};
+    fx = Interactions();
     for (int i = 0; i <= 75 * 30; i++) {
         double t = i / 30.;
         fx.update(pond, cfg, t, t);

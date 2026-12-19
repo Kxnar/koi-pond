@@ -1,6 +1,5 @@
 // Hyprlock has its own text renderer. Reuse the pond's grid before rasterization.
-#define KOI_EMBEDDED
-#include "pond.cpp"
+#include "pond.hpp"
 #include "png_min.hpp"
 #include "lock_effects.hpp"
 #include <cstdio>
@@ -8,6 +7,8 @@
 #include <dirent.h>
 #include <string>
 #include <unistd.h>
+
+using namespace koi;
 
 static inline bool closeColor(uint32_t a, uint32_t b) {
     return abs(int(a & 255) - int(b & 255)) <= 22 &&

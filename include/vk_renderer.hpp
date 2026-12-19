@@ -1,6 +1,7 @@
 // Two-pass Vulkan renderer for Koi Pond (compute cell-grid + fullscreen glyph blit).
 #pragma once
 
+#include "pond.hpp"
 #include "vk_min.h"
 #include <algorithm>
 #include <array>
@@ -18,7 +19,7 @@
 #include "pond_blit_vert_spv.h"
 #include "pond_grid_comp_spv.h"
 
-namespace vkpond {
+namespace koi::vkpond {
 
 struct GpuFin {
     float root[2];

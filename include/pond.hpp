@@ -1,188 +1,18 @@
-// An orthographic pond. Draw on a fixed text grid, with curves in physical pixels.
-#include <algorithm>
-#include <array>
+#pragma once
+#include "weather.hpp"
 #ifndef KOI_TEXT_ONLY
 #include "glyph_atlas.hpp"
 #include <dlfcn.h>
 #endif
-#include <cmath>
-#include <cstdint>
-#include <cstring>
-#include <vector>
 
-namespace {
-constexpr double pi = 3.141592653589793;
-constexpr double two_pi = 2.0 * pi;
-constexpr double inv_two_pi = 1.0 / two_pi;
-using std::abs;
-using std::cos;
-using std::sin;
-
-// 2048-entry sine table with linear interpolation (~1e-6 max error, 10x faster than libm sin/cos).
-struct TrigLUT {
-    static constexpr int N = 2048;
-    float table[N + 1];
-    TrigLUT() {
-        for (int i = 0; i <= N; i++)
-            table[i] = float(std::sin(two_pi * i / N));
-    }
-    inline double sin_fast(double x) const {
-        double p = x * inv_two_pi;
-        p -= std::floor(p);
-        double idx = p * N;
-        int i = int(idx);
-        double f = idx - i;
-        return table[i] + (table[i + 1] - table[i]) * f;
-    }
-    inline double cos_fast(double x) const {
-        return sin_fast(x + pi * 0.5);
-    }
-};
-inline const TrigLUT &trig_lut() {
-    static const TrigLUT lut;
-    return lut;
-}
-inline double fsin(double x) {
-    return trig_lut().sin_fast(x);
-}
-inline double fcos(double x) {
-    return trig_lut().cos_fast(x);
-}
-
-struct Vec {
-    double x, y;
-    Vec operator+(Vec b) const { return {x + b.x, y + b.y}; }
-    Vec operator-(Vec b) const { return {x - b.x, y - b.y}; }
-    Vec operator*(double k) const { return {x * k, y * k}; }
-    Vec normal() const { return {-y, x}; }
-    double length() const { return std::sqrt(x * x + y * y); }
-    double dot(Vec b) const { return x * b.x + y * b.y; }
-};
-struct VecF {
-    float x, y;
-    operator Vec() const { return {x, y}; }
-    Vec operator-(Vec b) const { return {x - b.x, y - b.y}; }
-};
-inline double clamp(double x) {
-    return x < 0. ? 0. : (x > 1. ? 1. : x);
-}
-inline double fract(double x) {
-    return x - std::floor(x);
-}
-inline double hash(int x, int y) {
-    uint32_t v = uint32_t(x) * 0x8da6b343u + uint32_t(y) * 0xd8163841u;
-    v = (v ^ (v >> 16)) * 0x7feb352du;
-    return (v ^ (v >> 15)) * (1.0 / 4294967296.);
-}
-inline uint32_t mix256(uint32_t a, uint32_t b, uint32_t t) {
-    constexpr uint32_t mask = 0xff00ff;
-    uint32_t inv = 256u - t;
-    return (((((a & mask) * inv + (b & mask) * t) >> 8) & mask) |
-            ((((a & 0xff00u) * inv + (b & 0xff00u) * t) >> 8) & 0xff00u));
-}
-inline uint32_t mix(uint32_t a, uint32_t b, double k) {
-    return mix256(a, b, uint32_t(int(clamp(k) * 256)));
-}
-inline char stroke(Vec d) {
-    if (abs(d.x) > 2.2 * abs(d.y))
-        return '-';
-    if (abs(d.y) > 2.2 * abs(d.x))
-        return '|';
-    return d.x * d.y > 0 ? '\\' : '/';
-}
-
-// Tabulate distance along a smooth closed path so that short bends don't stall the fish.
-struct Route {
-    std::vector<VecF> samples;
-    Route() = default;
-    Route(std::vector<Vec> p, double w, double h) {
-        samples.reserve(size_t((w + h) * 2.2));
-        for (auto &v : p)
-            v = {w * v.x, h * v.y};
-        int n = p.size();
-        Vec prev = p[0];
-        samples.push_back({float(prev.x), float(prev.y)});
-        double next = 1;
-        for (int i = 0; i < n; i++) {
-            auto a = p[(i + n - 1) % n], b = p[i], c = p[(i + 1) % n], d = p[(i + 2) % n];
-            Vec c1 = c - a;
-            Vec c2 = a * 2 - b * 5 + c * 4 - d;
-            Vec c3 = b * 3 - c * 3 + d - a;
-            for (int j = 1; j <= 96; j++) {
-                double t = j * (1.0 / 96.);
-                Vec pos = b + (c1 + (c2 + c3 * t) * t) * (.5 * t);
-                Vec delta = pos - prev;
-                double dist = delta.length();
-                if (dist > 0) {
-                    double inv_dist = 1.0 / dist;
-                    for (; next <= dist; next++) {
-                        Vec q = prev + delta * (next * inv_dist);
-                        samples.push_back({float(q.x), float(q.y)});
-                    }
-                }
-                next -= dist;
-                prev = pos;
-            }
-        }
-        samples.shrink_to_fit();
-    }
-    inline Vec at(double s) const {
-        int n = int(samples.size());
-        double a = fract(s / n) * n;
-        int i = int(a);
-        if (i >= n)
-            i = 0;
-        int j = (i + 1 == n) ? 0 : i + 1;
-        double f = a - i;
-        Vec p0 = samples[i], p1 = samples[j];
-        return p0 + (p1 - p0) * f;
-    }
-};
-
-enum Ink {
-    Water,
-    Wave,
-    Glint,
-    PadDark,
-    Pad,
-    Rim,
-    Vein,
-    Violet,
-    Pearl,
-    Pollen,
-    Ivory,
-    Scarlet,
-    Copper,
-    Gold,
-    Honey,
-    Fin,
-    Silk,
-    Eye
-};
-struct Cell {
-    uint32_t rgb : 24;
-    char ch : 8;
-    inline uint32_t bits() const {
-        uint32_t v;
-        std::memcpy(&v, this, 4);
-        return v;
-    }
-    bool operator==(Cell b) const { return bits() == b.bits(); }
-    bool operator!=(Cell b) const { return bits() != b.bits(); }
-};
-static_assert(sizeof(Cell) == 4, "Cell must pack into 4 bytes");
-} // namespace
-
-#include "weather.hpp"
-
-namespace {
+namespace koi {
 struct DamageRect {
     int x, y, w, h;
 };
 // Optional geometry shared by the desktop renderers and the Hyprlock label.
 // Directions are sampled along the fish's actual trail, before its tail beat.
 constexpr int segments = 38;
-constexpr double sizes[] = {518, 425, 385};
+inline constexpr double sizes[] = {518, 425, 385};
 struct Trail {
     bool active;
     Vec head;
@@ -940,11 +770,6 @@ struct Pond {
     }
 
 #ifndef KOI_TEXT_ONLY
-    void drawDamage(double t, const uint32_t *colors, uint32_t *buffer,
-                    std::vector<DamageRect> *damage, bool force_full = false) {
-        drawDamageWithState(t, colors, buffer, previous, old_water, damage, force_full);
-    }
-
     void drawDamageWithState(double t, const uint32_t *colors, uint32_t *buffer,
                              std::vector<Cell> &prev_grid, uint32_t &prev_water,
                              std::vector<DamageRect> *damage, bool force_full = false) {
@@ -1004,20 +829,12 @@ struct Pond {
                     int clear_bot = full ? max_j : (prev.ch ? std::min<int>(glyph_ymax[uint8_t(prev.ch)] + 1, max_j) : y1);
                     for (int j = clear_top; j < y0; j++)
                         std::fill_n(buffer + (py0 + j) * w + px, end, water_rgb);
-                    uint32_t fg = cell.rgb;
-                    uint32_t w_rb = water_rgb & 0xff00ffu;
-                    uint32_t w_g = water_rgb & 0xff00u;
-                    uint32_t f_rb = fg & 0xff00ffu;
-                    uint32_t f_g = fg & 0xff00u;
                     for (int j = y0; j < y1; j++) {
                         uint32_t *dst = buffer + (py0 + j) * w + px;
                         const uint8_t *mrow = glyphRow(cell.ch, j);
                         for (int i = 0; i < end; i++) {
                             uint32_t a = mrow[i];
-                            uint32_t t = a + (a >> 7);
-                            uint32_t inv = 256u - t;
-                            dst[i] = (((w_rb * inv + f_rb * t) >> 8) & 0xff00ffu) |
-                                     (((w_g * inv + f_g * t) >> 8) & 0xff00u);
+                            dst[i] = mix256(water_rgb, cell.rgb, a + (a >> 7));
                         }
                     }
                     for (int j = y1; j < clear_bot; j++)
@@ -1082,62 +899,8 @@ struct Pond {
     }
 
     void draw(double t, const uint32_t *colors, uint32_t *buffer) {
-        drawDamage(t, colors, buffer, nullptr, false);
-    }
-
-    // Render static lilies onto a transparent ARGB32 (premultiplied) buffer for Hyprlock.
-    void drawLiliesARGB(const uint32_t *colors, uint32_t *buffer) {
-        setPalette(colors);
-        prepareGlyphs();
-        resolveLilies();
-        std::memset(buffer, 0, size_t(w) * size_t(h) * sizeof(uint32_t));
-        uint32_t water_rgb = pal[Water];
-        for (const auto &lc : lily_cells) {
-            int y = lc.idx / cols;
-            int x = lc.idx % cols;
-            int py0 = y * ch;
-            int px = x * cw;
-            int max_j = std::min(ch, h - py0);
-            int end = std::min(cw, w - px);
-            uint32_t fg = lc.cell.rgb;
-            for (int j = 0; j < max_j; j++) {
-                uint32_t *dst = buffer + (py0 + j) * w + px;
-                const uint8_t *mrow = glyphRow(lc.cell.ch, j);
-                for (int i = 0; i < end; i++) {
-                    uint32_t a = mrow[i];
-                    dst[i] = 0xff000000u | mix256(water_rgb, fg, a + (a >> 7));
-                }
-            }
-        }
+        drawDamageWithState(t, colors, buffer, previous, old_water, nullptr);
     }
 #endif
 };
-} // namespace
-#if !defined(KOI_TEXT_ONLY) && !defined(KOI_EMBEDDED)
-extern "C" {
-Pond *pond_new(int w, int h) {
-    return new Pond(w, h);
-}
-Pond *pond_terminal(int cols, int rows) {
-    constexpr Pond::CellSize cell{6, 12};
-    return new Pond(cols * cell.width, rows * cell.height, true, true, cell);
-}
-void pond_cells(Pond *pond, double t, const uint32_t *colors, uint32_t *cells) {
-    pond->compose(t, colors);
-    for (const Cell &cell : pond->grid)
-        *cells++ = (uint32_t(cell.ch) << 24) | cell.rgb;
-}
-void pond_weather(Pond *pond, const char *name, double density) {
-    Weather weather;
-    if (weather.setMode(name) && density >= .25 && density <= 2)
-        weather.density = density;
-    pond->weather = weather;
-}
-void pond_render(Pond *pond, double t, const uint32_t *colors, uint32_t *pixels) {
-    pond->draw(t, colors, pixels);
-}
-void pond_free(Pond *pond) {
-    delete pond;
-}
-}
-#endif
+} // namespace koi

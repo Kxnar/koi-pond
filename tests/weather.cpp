@@ -1,7 +1,9 @@
 // The lock and both desktop backends sample this same, stateless weather layer.
 #define KOI_TEXT_ONLY
-#include "../pond.cpp"
+#include "pond.hpp"
 #include <cassert>
+
+using namespace koi;
 
 static constexpr uint32_t colors[Eye + 1] = {
     0x19191b, 0x304849, 0x496464, 0x203024, 0x467042, 0x619459, 0x385c39, 0xb58acb, 0xebddf6,

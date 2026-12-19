@@ -1,6 +1,6 @@
 # Interactions
 
-Open **Koi Pond → Interactions** or edit `~/.config/koi-pond/pond.toml`. Each section has its own `enabled = false`. Set it to `true` to turn on that effect. Changes apply to the desktop as soon as you save. Start a new lock session to pick up changes to Hyprlock widgets.
+Open **Koi Pond** and use the **Pond** and **Tuning** tabs or edit `~/.config/koi-pond/pond.toml`. Each section has its own `enabled = false`. Set it to `true` to turn on that effect. Changes apply to the desktop as soon as you save. Start a new lock session to pick up changes to Hyprlock widgets.
 
 | Section | What to tune |
 | --- | --- |
@@ -15,6 +15,6 @@ Music mode pauses random water rings so each new ripple comes from a sound or a 
 
 Music responds to **all playback** on the default PipeWire-Pulse or PulseAudio output, including notifications. The optional `build/koi-music` process reads only that output’s monitor, sends only frequency band levels and changes to the pond and saves no audio. It exits when disabled or paused.
 
-**Super + Shift + P** and battery power freeze the pond. True fullscreen pauses the covered wallpaper. Maximised windows leave it running. A visible animated lock can still request effects over a fullscreen app.
+Run `koi-pond toggle` to freeze or resume the pond. Battery power freezes the wallpaper automatically. On Hyprland, true fullscreen pauses the covered wallpaper. Maximised windows leave it running. A visible animated lock can still request effects over a fullscreen app.
 
 The lock uses the existing 1920×1080 artwork and refresh rate (up to about 15 fps). Stock Hyprlock handles clicks on the pond label with its [onclick action](https://wiki.hypr.land/hypr-ecosystem/user/hyprlock/). Keep the lock cursor visible for clicks. Follow reads Hyprland’s [cursor position](https://wiki.hypr.land/configuring/core/advanced-configuration/using-hyprctl/) on label updates. Clicks use the position when the action runs. Without cursor IPC, lock pointer effects are unavailable. Without the wallpaper daemon, the label falls back to ordinary routes. The pond never requests keyboard input.

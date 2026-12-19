@@ -870,11 +870,11 @@ typedef struct {
 
 } // extern "C"
 
-#define KOI_VK_DECL(ret, name, args) static ret (*name) args = nullptr;
+#define KOI_VK_DECL(ret, name, args) inline ret (*name) args = nullptr;
 KOI_VK_FUNCS(KOI_VK_DECL)
 #undef KOI_VK_DECL
 
-static inline bool koi_vk_load() {
+inline bool koi_vk_load() {
     static void *lib = nullptr;
     static bool loaded = false;
     if (loaded)

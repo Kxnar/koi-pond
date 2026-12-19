@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Install a source build or an unpacked Linux release for the current user."""
+
+import argparse
+import ctypes
+import os
+import shutil
+import sys
+from importlib.util import find_spec
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+ROOT = Path(__file__).resolve().parent
+HOME = Path.home()
+APP = HOME / '.local/lib/koi-pond'
+BIN = HOME / '.local/bin'
+CONFIG = Path(os.environ.get('XDG_CONFIG_HOME') or HOME / '.config') / 'koi-pond/pond.toml'
+DATA = Path(os.environ.get('XDG_DATA_HOME') or HOME / '.local/share')
+MENU = DATA / 'applications/koi-pond.desktop'
+PLAYER = ['libpond.so', 'pond.py', 'pond.toml', 'terminal.py', 'install', 'LICENSE']
+DESKTOP = ['koi-wallpaper', 'koi-lock', 'build/koi-music', 'koi.py', 'monitors.py', 'koi-pond']
+LEGACY = ['wallpaper.py', 'fullscreen.py', 'lockscreen.py']
+LINKS = {'koi': 'terminal.py', 'koi-wallpaper': 'koi-wallpaper', 'koi-pond': 'koi-pond'}
+WHEEL = 'tomlkit.whl'
+
+
+def owned(link):
+    return link.is_symlink() and link.resolve() == APP / LINKS[link.name]
+
+
+def uninstall():
+    for name in LINKS:
+        link = BIN / name
+        if owned(link):
+            link.unlink()
+    if (APP / 'koi-pond').exists():
+        MENU.unlink(missing_ok=True)
+    for name in PLAYER + DESKTOP + LEGACY + [WHEEL]:
+        (APP / name).unlink(missing_ok=True)
+    for folder in (APP / 'build', APP):
+        if folder.is_dir() and not any(folder.iterdir()):
+            folder.rmdir()
+    print(f'Removed Koi Pond. Settings kept at {CONFIG}')
+
+
+def source_file(name):
+    if name == 'koi-pond':
+        return ROOT / 'integration/koi-pond'
+    if name.endswith('.py') and (ROOT / 'python').is_dir():
+        return ROOT / 'python' / name
+    return ROOT / name
+
+
+def install(cli):
+    if sys.version_info < (3, 11):
+        sys.exit('Koi Pond needs Python 3.11 or newer.')
+    files = PLAYER.copy()
+    if not cli:
+        files.extend(DESKTOP)
+        if (ROOT / WHEEL).is_file():
+            files.append(WHEEL)
+        elif find_spec('tomlkit') is None:
+            sys.exit('Install python3-tomlkit (Arch: python-tomlkit) or use make install-cli.')
+    sources = {name: source_file(name) for name in files}
+    for source in sources.values():
+        if not source.is_file():
+            sys.exit(f'Missing {source.name}. From a source checkout, use make install or make install-cli.')
+    try:
+        ctypes.CDLL(str(ROOT / 'libpond.so'))
+        if not cli:
+            ctypes.CDLL('libwayland-client.so.0')
+    except OSError as error:
+        sys.exit(f'Cannot load Koi Pond: {error}\nSee integration/README.md for source builds.')
+    links = {BIN / name: APP / target for name, target in LINKS.items() if target in files}
+    for link in links:
+        if (link.exists() or link.is_symlink()) and not owned(link):
+            sys.exit(f'Leaving existing command untouched: {link}. Move it first to install Koi Pond.')
+
+    BIN.mkdir(parents=True, exist_ok=True)
+    CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    for name, source in sources.items():
+        dest = APP / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        # Replace the inode so updating a running wallpaper never truncates it.
+        with NamedTemporaryFile(dir=dest.parent, delete=False) as tmp:
+            shutil.copy(source, tmp.name)
+        Path(tmp.name).replace(dest)
+    if not CONFIG.exists():
+        with CONFIG.open('xb') as cfg:
+            os.fchmod(cfg.fileno(), 0o600)
+            cfg.write((ROOT / 'pond.toml').read_bytes())
+    for link, target in links.items():
+        if not link.is_symlink():
+            link.symlink_to(os.path.relpath(target, BIN))
+
+    print(f'Terminal: {BIN}/koi   (Space to pause, q to quit)')
+    if not cli:
+        for name in LEGACY:
+            (APP / name).unlink(missing_ok=True)
+        if WHEEL not in files:
+            (APP / WHEEL).unlink(missing_ok=True)
+        MENU.parent.mkdir(parents=True, exist_ok=True)
+        entry = (ROOT / 'integration/koi-pond.desktop').read_text()
+        command = str(BIN / 'koi-pond').replace('%', '%%')
+        command = command.replace('\\', '\\\\\\\\')
+        for char in ('"', '$', '`'):
+            command = command.replace(char, '\\\\' + char)
+        MENU.write_text(entry.replace('Exec=koi-pond', f'Exec="{command}"'))
+        print(f'Wallpaper: {BIN}/koi-wallpaper   (Ctrl+C to stop)')
+        print(f'Settings: {BIN}/koi-pond   or open Koi Pond in your app menu')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('--cli', action='store_true', help='install only the terminal player')
+    group.add_argument('--uninstall', action='store_true', help='remove the app and keep settings')
+    args = parser.parse_args()
+    try:
+        if args.uninstall:
+            uninstall()
+        else:
+            install(args.cli)
+    except OSError as error:
+        sys.exit(f'Koi Pond: {error}')
