@@ -12,7 +12,7 @@ void App::motion(wl_fixed_t x, wl_fixed_t y) {
     point = {wl_fixed_to_double(x), wl_fixed_to_double(y)};
     if (cfg.effects.follow)
         if (auto *o = focused())
-            o->interactions().point(point, mono_now());
+            o->interactions().point(point, pond_now());
 }
 
 void App::release_pointer() {
@@ -74,7 +74,7 @@ void App::pointer_capabilities(uint32_t caps) {
             auto *app = static_cast<App *>(d);
             if (state == WL_POINTER_BUTTON_STATE_PRESSED && app->cfg.effects.click.enabled)
                 if (auto *o = app->focused())
-                    o->interactions().click(app->cfg.effects, app->point, mono_now());
+                    o->interactions().click(app->cfg.effects, app->point, app->pond_now());
         };
         l.axis = [](void *, wl_pointer *, uint32_t, uint32_t, wl_fixed_t) {};
         l.frame = [](void *, wl_pointer *) {};
@@ -202,6 +202,10 @@ const wl_registry_listener kRegistryListener = {
         } else if (std::strcmp(iface, zxdg_output_manager_v1_interface.name) == 0) {
             app->xdg_out_mgr = static_cast<zxdg_output_manager_v1 *>(
                 wl_registry_bind(reg, name, &zxdg_output_manager_v1_interface, std::min(ver, 3u)));
+        } else if (std::strcmp(iface, hyprland_lock_notifier_v1_interface.name) == 0) {
+            app->lock_notifier = static_cast<hyprland_lock_notifier_v1 *>(
+                wl_registry_bind(reg, name, &hyprland_lock_notifier_v1_interface, 1));
+            app->setup_lock_notifier();
         } else if (std::strcmp(iface, wl_seat_interface.name) == 0 && !app->seat_name) {
             app->seat_name = name;
             app->seat_version = std::min(ver, 5u);

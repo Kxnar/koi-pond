@@ -29,6 +29,37 @@ void App::setup_lock_socket(bool enabled, const std::string &dir) {
     add_epoll(epfd, lock_fd);
 }
 
+// Hyprlock draws at 1920x1080 whatever the size of the display.
+static bool send_lock_reply(int fd, LockReply &reply, const Output &out, const sockaddr_un &client,
+                            socklen_t len) {
+    if (out.width != 1920 || out.height != 1080) {
+        auto scale = [&](Vec v) { return Vec{v.x * 1920 / out.width, v.y * 1080 / out.height}; };
+        for (auto &fish : reply.frame.fish)
+            fish.head = scale(fish.head);
+        for (int i = 0; i < reply.frame.count; i++) {
+            reply.frame.rings[i].centre = scale(reply.frame.rings[i].centre);
+            reply.frame.rings[i].radius /= out.pond->unit;
+        }
+    }
+    return sendto(fd, &reply, sizeof reply, MSG_NOSIGNAL, reinterpret_cast<const sockaddr *>(&client), len) ==
+           sizeof reply;
+}
+
+// Hyprland reports a lock once its first frame is on every display.
+void App::setup_lock_notifier() {
+    lock_notification = hyprland_lock_notifier_v1_get_lock_notification(lock_notifier);
+    static const hyprland_lock_notification_v1_listener listener = {
+        [](void *data, hyprland_lock_notification_v1 *) {
+            auto *app = static_cast<App *>(data);
+            app->session_locked = true;
+            app->release_hold();
+        },
+        [](void *data, hyprland_lock_notification_v1 *) {
+            static_cast<App *>(data)->session_locked = false;
+        }};
+    hyprland_lock_notification_v1_add_listener(lock_notification, &listener, this);
+}
+
 void App::lock_frame() {
     LockRequest req{};
     sockaddr_un client{};
@@ -54,13 +85,42 @@ void App::lock_frame() {
     }
     if (!out->pond)
         return;
-    auto &state = out->interactions();
-    double now = mono_now();
+    // Without lock notifications, the first label request is the best sign
+    // that the lock screen is up.
+    if (req.kind == LockRequest::Preload || (req.kind == LockRequest::Frame && !lock_notifier))
+        release_hold();
+    double now = pond_now();
     if (req.kind == LockRequest::Click) {
         if (found)
-            state.click(cfg.effects, pos, now);
+            out->interactions().click(cfg.effects, pos, now);
         return;
     }
+    LockReply reply{};
+    if (req.kind == LockRequest::Preload) {
+        // Hyprlock needs at least this long to show its first frame. Step a
+        // copy of the simulation there at the usual rate. If the lock screen
+        // takes longer, the wallpaper waits on the same pose.
+        constexpr double startupSeconds = 0.17;
+        double target = now + startupSeconds;
+        if (cfg.effects.any()) {
+            Interactions ahead = out->interactions();
+            for (double at = now; at < target;) {
+                at = std::min(target, at + 1. / cfg.fps);
+                ahead.update(*out->pond, cfg.effects, current_t(at), at);
+            }
+            reply.frame = ahead.frame;
+        }
+        reply.t = current_t(target);
+        if (send_lock_reply(lock_fd, reply, *out, client, len) && !session_locked)
+            hold_at = target;
+        return;
+    }
+    reply.t = current_t(now);
+    if (!cfg.effects.any()) {
+        send_lock_reply(lock_fd, reply, *out, client, len);
+        return;
+    }
+    auto &state = out->interactions();
     if (req.kind == LockRequest::Frame) {
         if (found && cfg.effects.follow && (pos - state.pointer).length() >= 1)
             state.point(pos, now);
@@ -73,18 +133,36 @@ void App::lock_frame() {
             arm_timer_ms(anim_tfd, std::max(500, int(2000 / cfg.fps)), false);
         }
     }
-    out->update_effects(cfg.effects, current_t(now), now);
-    EffectFrame result = state.frame;
-    if (out->width != 1920 || out->height != 1080) {
-        auto scale = [&](Vec v) { return Vec{v.x * 1920 / out->width, v.y * 1080 / out->height}; };
-        for (auto &fish : result.fish)
-            fish.head = scale(fish.head);
-        for (int i = 0; i < result.count; i++) {
-            result.rings[i].centre = scale(result.rings[i].centre);
-            result.rings[i].radius /= out->pond->unit;
-        }
+    out->update_effects(cfg.effects, reply.t, now);
+    reply.frame = state.frame;
+    send_lock_reply(lock_fd, reply, *out, client, len);
+}
+
+void App::publish_lock_clock() {
+    if (!has_cfg || !cfg.hyprlock || runtime_dir.empty())
+        return;
+    bool moving = ac && cfg.animate;
+    std::string state;
+    state.reserve(256);
+    char buf[128];
+    int n = std::snprintf(buf, sizeof buf, "%.12g %.12g %.12g\n", clock_elapsed, clock_mono,
+                          moving ? cfg.speed : 0.0);
+    state.append(buf, size_t(n));
+    for (int i = 0; i <= Eye; i++) {
+        n = std::snprintf(buf, sizeof buf, "%s%06x", i ? " " : "", cfg.colors[i]);
+        state.append(buf, size_t(n));
     }
-    sendto(lock_fd, &result, sizeof result, MSG_NOSIGNAL, reinterpret_cast<sockaddr *>(&client), len);
+    if (moving) {
+        n = std::snprintf(buf, sizeof buf, "\nfx %d %d", int(cfg.effects.follow),
+                          int(cfg.effects.click.enabled));
+        state.append(buf, size_t(n));
+    }
+    if (cfg.weather.mode != Weather::Clear) {
+        n = std::snprintf(buf, sizeof buf, "\nweather %s %.6g", Weather::names[cfg.weather.mode],
+                          cfg.weather.density);
+        state.append(buf, size_t(n));
+    }
+    write_file_atomic(runtime_dir + "/koi-pond/lock.state", state.data(), state.size());
 }
 
 void App::publish_lock() {
@@ -99,29 +177,8 @@ void App::publish_lock() {
     chmod(koi_rt.c_str(), 0700);
 
     bool moving = ac && cfg.animate;
-    double speed = moving ? cfg.speed : 0.0;
-    std::string st_s;
-    st_s.reserve(256);
-    char buf[128];
-    int n = std::snprintf(buf, sizeof buf, "%.12g %.12g %.12g\n", clock_elapsed, clock_mono, speed);
-    st_s.append(buf, size_t(n));
-    for (int i = 0; i <= Eye; i++) {
-        n = std::snprintf(buf, sizeof buf, "%s%06x", i ? " " : "", cfg.colors[i]);
-        st_s.append(buf, size_t(n));
-    }
-    bool interactive = moving && cfg.effects.any();
-    setup_lock_socket(interactive, koi_rt);
-    if (interactive) {
-        n = std::snprintf(buf, sizeof buf, "\nfx %d %d", int(cfg.effects.follow),
-                          int(cfg.effects.click.enabled));
-        st_s.append(buf, size_t(n));
-    }
-    if (cfg.weather.mode != Weather::Clear) {
-        n = std::snprintf(buf, sizeof buf, "\nweather %s %.6g", Weather::names[cfg.weather.mode],
-                          cfg.weather.density);
-        st_s.append(buf, size_t(n));
-    }
-    write_file_atomic(koi_rt + "/lock.state", st_s.data(), st_s.size());
+    setup_lock_socket(moving, koi_rt);
+    publish_lock_clock();
 
     if (moving) {
         pngmin::write_solid_png_atomic(koi_rt + "/still.png", 16, 9, cfg.colors[Water]);

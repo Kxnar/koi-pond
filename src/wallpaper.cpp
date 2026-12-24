@@ -17,7 +17,7 @@ Beat App::music_beat(double now) {
 }
 
 void App::animate_effects() {
-    double now = mono_now();
+    double now = pond_now();
     Beat beat = music_beat(now);
     for (auto &o : outputs) {
         if (o->pond && output_exposed(*o)) {
@@ -350,6 +350,10 @@ int main(int, char **argv) {
     close(app.hypr_tfd);
     close(app.hypr_reconn_tfd);
     close(app.epfd);
+    if (app.lock_notification)
+        hyprland_lock_notification_v1_destroy(app.lock_notification);
+    if (app.lock_notifier)
+        hyprland_lock_notifier_v1_destroy(app.lock_notifier);
     if (app.xdg_out_mgr)
         zxdg_output_manager_v1_destroy(app.xdg_out_mgr);
     if (app.layer_shell)

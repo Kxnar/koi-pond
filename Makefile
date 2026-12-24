@@ -10,15 +10,18 @@ CURSOR_XML := $(WL_PROTO_DIR)/staging/cursor-shape/cursor-shape-v1.xml
 TABLET_XML := $(firstword $(wildcard $(WL_PROTO_DIR)/stable/tablet/tablet-v2.xml \
                                      $(WL_PROTO_DIR)/unstable/tablet/tablet-unstable-v2.xml))
 LAYER_SHELL_XML := protocols/wlr-layer-shell-unstable-v1.xml
+LOCK_NOTIFY_XML := protocols/hyprland-lock-notify-v1.xml
 
 PROTO_HDRS := build/cursor-shape-v1-client-protocol.h \
               build/xdg-shell-client-protocol.h \
               build/xdg-output-unstable-v1-client-protocol.h \
-              build/wlr-layer-shell-unstable-v1-client-protocol.h
+              build/wlr-layer-shell-unstable-v1-client-protocol.h \
+              build/hyprland-lock-notify-v1-client-protocol.h
 PROTO_SRCS := build/cursor-shape-v1-protocol.c build/tablet-v2-protocol.c \
               build/xdg-shell-protocol.c \
               build/xdg-output-unstable-v1-protocol.c \
-              build/wlr-layer-shell-unstable-v1-protocol.c
+              build/wlr-layer-shell-unstable-v1-protocol.c \
+              build/hyprland-lock-notify-v1-protocol.c
 PROTO_OBJS := $(PROTO_SRCS:.c=.o)
 
 SPV_HDRS := build/pond_grid_comp_spv.h \
@@ -50,6 +53,11 @@ build/xdg-output-unstable-v1-protocol.c: $(XDG_OUTPUT_XML) | build
 build/wlr-layer-shell-unstable-v1-client-protocol.h: $(LAYER_SHELL_XML) | build
 	wayland-scanner client-header $< $@
 build/wlr-layer-shell-unstable-v1-protocol.c: $(LAYER_SHELL_XML) | build
+	wayland-scanner private-code $< $@
+
+build/hyprland-lock-notify-v1-client-protocol.h: $(LOCK_NOTIFY_XML) | build
+	wayland-scanner client-header $< $@
+build/hyprland-lock-notify-v1-protocol.c: $(LOCK_NOTIFY_XML) | build
 	wayland-scanner private-code $< $@
 
 build/%.o: build/%.c $(PROTO_HDRS)

@@ -12,6 +12,7 @@ extern "C" {
 #undef namespace
 #include "xdg-output-unstable-v1-client-protocol.h"
 #include "cursor-shape-v1-client-protocol.h"
+#include "hyprland-lock-notify-v1-client-protocol.h"
 }
 
 namespace koi {
@@ -131,6 +132,8 @@ struct App {
     wl_shm *shm = nullptr;
     zwlr_layer_shell_v1 *layer_shell = nullptr;
     zxdg_output_manager_v1 *xdg_out_mgr = nullptr;
+    hyprland_lock_notifier_v1 *lock_notifier = nullptr;
+    hyprland_lock_notification_v1 *lock_notification = nullptr;
 
     std::vector<std::unique_ptr<Output>> outputs;
     vkpond::VkContext vk_ctx;
@@ -153,17 +156,46 @@ struct App {
     double clock_mono = 0.0;
     double clock_speed = 0.0;
     double paused_at = 0.0;
+    double hold_at = -1.0; // Wait at this moment for the lock screen, if set.
+    bool session_locked = false;
     bool animating = false;
 
-    double current_t(double now = -1.0) const {
+    // Monotonic time for the simulation. It stands still during a hold, but
+    // never for long in case the locker failed to start.
+    double pond_now() {
+        double now = mono_now();
+        if (hold_at < 0 || now < hold_at)
+            return now;
+        if (now < hold_at + 2)
+            return hold_at;
+        release_hold();
+        return mono_now();
+    }
+
+    double current_t(double now) const {
         if (clock_speed <= 0.0)
             return clock_elapsed;
-        if (now < 0.0)
-            now = mono_now();
         return clock_elapsed + std::max(0.0, now - clock_mono) * clock_speed;
+    }
+    double current_t() { return current_t(pond_now()); }
+
+    void release_hold() {
+        if (hold_at < 0)
+            return;
+        double now = mono_now();
+        if (now > hold_at) {
+            clock_elapsed = current_t(hold_at);
+            clock_mono = now;
+            for (auto &o : outputs)
+                if (o->effects)
+                    o->effects->skip(now - hold_at);
+        }
+        hold_at = -1;
+        publish_lock_clock();
     }
 
     void sync_clock() {
+        release_hold();
         double now = mono_now();
         double speed = (has_cfg && ac && cfg.animate) ? cfg.speed : 0.0;
         clock_elapsed = current_t(now);
@@ -237,6 +269,8 @@ struct App {
     void setup_lock_socket(bool enabled, const std::string &dir);
     void lock_frame();
     void publish_lock();
+    void publish_lock_clock();
+    void setup_lock_notifier();
     void connect_hypr();
     void handle_hypr_event();
     void refresh_hypr_state();

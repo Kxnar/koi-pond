@@ -123,10 +123,32 @@ koi-pond resume
 kill "$wall"
 unset wall
 
+# Once Hyprlock's first image is ready, the wallpaper waits on that pose for the
+# lock screen. It resumes with the first label, or alone if the locker fails.
+sed -i 's/hyprlock = false/hyprlock = true/' "$config/pond.toml"
+koi-wallpaper >"$root/log" 2>&1 & wall=$!
+wait_for_state 'AC swimming'
+sleep .5
+for resume in label timeout; do
+    "$app/koi-lock" --first-frame
+    sleep .4
+    grim "$root/e.png"
+    sleep .4
+    grim "$root/f.png"
+    cmp "$root/e.png" "$root/f.png"
+    if [[ $resume == label ]]; then "$app/koi-lock" | grep -q '<span'; else sleep 1.5; fi
+    sleep .4
+    grim "$root/f.png"
+    if cmp -s "$root/e.png" "$root/f.png"; then echo "Still waiting after $resume"; exit 1; fi
+done
+kill "$wall"
+wait "$wall"
+unset wall
+
 mkdir "$KOI_POWER_SUPPLY_DIR/BAT0"
 echo Battery > "$KOI_POWER_SUPPLY_DIR/BAT0/type"
 echo Discharging > "$KOI_POWER_SUPPLY_DIR/BAT0/status"
-sed -i 's/hyprlock = false/hyprlock = true/;s/palette = "reference"/palette = "desktop"/' "$config/pond.toml"
+sed -i 's/palette = "reference"/palette = "desktop"/' "$config/pond.toml"
 koi-pond resume | grep battery
 koi-wallpaper >"$root/log" 2>&1 & wall=$!
 wait_for_state 'Original desktop battery still'

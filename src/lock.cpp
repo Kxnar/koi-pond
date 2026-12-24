@@ -131,7 +131,7 @@ static bool cursorPosition(const char *runtime, LockRequest &req) {
 
 // A missing or busy pond daemon must never hold up the locker. Render
 // ordinary routes if a geometry snapshot isn't immediately available.
-static bool requestEffects(const std::string &dir, const LockRequest &req, EffectFrame &frame) {
+static bool requestEffects(const std::string &dir, const LockRequest &req, LockReply &reply) {
     sockaddr_un addr{}, local{};
     if (!socketAddress(addr, dir + "/effects.sock"))
         return false;
@@ -144,7 +144,9 @@ static bool requestEffects(const std::string &dir, const LockRequest &req, Effec
               connect(fd, reinterpret_cast<sockaddr *>(&addr), sizeof addr) == 0 &&
               send(fd, &req, sizeof req, MSG_NOSIGNAL) == sizeof req;
     if (ok && req.kind != LockRequest::Click)
-        ok = poll(&wait, 1, 12) > 0 && recv(fd, &frame, sizeof frame, 0) == sizeof frame;
+        // The preload has a larger budget, and no later frame to correct it.
+        ok = poll(&wait, 1, req.kind == LockRequest::Preload ? 50 : 12) > 0 &&
+             recv(fd, &reply, sizeof reply, 0) == sizeof reply;
     close(fd);
     return ok;
 }
@@ -195,26 +197,26 @@ int main(int argc, char **argv) {
         fputs("<span> </span>", stdout);
         return 0;
     }
-    // Aim at presentation, not the keypress. Hyprlock 0.9.7 takes a 100 ms
-    // resource poll plus PNG encoding and startup before its first commit.
-    constexpr double startupSeconds = 0.17;
-    double t = elapsed + (age + (preload ? startupSeconds : 0.0)) * speed;
+    double t = elapsed + age * speed;
     if (!std::isfinite(t) || t < 0 || t > 1e10)
         return 1;
-    EffectFrame frame;
+    LockReply reply;
     if (effects && speed > 0) {
         LockRequest req{click ? LockRequest::Click : (preload ? LockRequest::Preload : LockRequest::Frame),
                         false, 0, 0};
         if (click || (!preload && follow))
             req.hasPoint = cursorPosition(runtime, req);
-        effects = requestEffects(rt_dir, req, frame);
+        effects = requestEffects(rt_dir, req, reply);
         if (click)
             return 0;
+        // The wallpaper's clock knows about waiting for the lock screen.
+        if (effects)
+            t = reply.t;
     }
     Pond pond(1920, 1080, false, false);
     pond.weather = weather;
     if (effects && speed > 0)
-        pond.effects = &frame;
+        pond.effects = &reply.frame;
     std::string cache_path = rt_dir + "/lock-cache-1920x1080.bin";
     bool loaded_cache = false;
     if (FILE *rf = fopen(cache_path.c_str(), "rb")) {
