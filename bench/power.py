@@ -79,13 +79,14 @@ def main():
     states = [('paused', variants[0])] + [(v.name, v) for v in variants]
     windows = {name: [] for name, _ in states}
 
-    with common.measuring():
+    with common.measuring() as lock:
         before = common.conditions()
         # The wallpaper freezes on battery. Sway() points this private copy at an empty
         # power supply folder instead, which it reads as mains power.
         sway = Sway()
         try:
             for r in range(args.rounds):
+                lock.between_rounds()
                 for state, variant in states if r % 2 == 0 else reversed(states):
                     wallpaper = Wallpaper(sway, variant, trace=False)
                     if state == 'paused':

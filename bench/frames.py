@@ -105,10 +105,11 @@ def main():
         results.append({'scene': case[0], 'buffers': case[1], 'different_frames': different,
                         'damage': [s[1] for s in sides], 'rounds': [[], []]})
 
-    with common.measuring():
+    with common.measuring() as lock:
         before = common.conditions()
         log(f'Measuring with load average {before["load"][0]:.1f}')
         for r in range(args.rounds):
+            lock.between_rounds()
             for result in results:
                 cpu = common.quiet_cpu()
                 for i in ((0, 1) if r % 2 == 0 else (1, 0)):

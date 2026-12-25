@@ -70,4 +70,4 @@ The original Python and GTK wallpaper, the first C++ version, and 581a892.
 
 ## Sharing the machine
 
-Measurements hold `~/.cache/koi-pond-bench/lock`, and builds don't. If other projects have a benchmark lock, make that file a symlink to theirs. `make bench GUI=<wrapper>` runs the live part through a wrapper command.
+Measurements hold `~/.cache/koi-pond-bench/lock`, and builds don’t. Runs longer than a minute release it between rounds. If other projects have a benchmark lock, make that file a symlink to theirs. `make bench GUI=<wrapper>` runs the live part through a wrapper command.

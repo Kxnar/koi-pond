@@ -323,7 +323,7 @@ def main():
     results = [{'name': v.name, 'build': v.build.label, 'env': v.env, 'moving': [], 'paused': []} for v in variants]
     idle = []
 
-    with common.measuring():
+    with common.measuring() as lock:
         before = common.conditions()
         log(f'Measuring with load average {before["load"][0]:.1f}')
         sway = Sway(args.scanout)
@@ -331,6 +331,7 @@ def main():
             time.sleep(1)
             idle.append(window(sway, 2))
             for r in range(args.rounds):
+                lock.between_rounds()
                 order = range(len(variants))
                 for i in order if r % 2 == 0 else reversed(order):
                     wallpaper = Wallpaper(sway, variants[i], trace=not args.no_trace)

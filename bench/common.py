@@ -14,7 +14,6 @@ import subprocess
 import sys
 import tarfile
 import time
-from contextlib import contextmanager
 from datetime import datetime, timezone
 from math import comb
 from pathlib import Path
@@ -118,17 +117,32 @@ class Build:
 # --- Measuring ---
 
 
-@contextmanager
-def measuring():
+class measuring:
     """Only one benchmark at a time. Symlink the lock to share it with other projects."""
-    CACHE.mkdir(parents=True, exist_ok=True)
-    with open(CACHE / 'lock', 'a') as lock:
+
+    def __enter__(self):
+        CACHE.mkdir(parents=True, exist_ok=True)
+        self.file = open(CACHE / 'lock', 'a')
+        self.acquire()
+        return self
+
+    def __exit__(self, *_):
+        self.file.close()
+
+    def acquire(self):
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(self.file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             log('Waiting for another benchmark to finish')
-            fcntl.flock(lock, fcntl.LOCK_EX)
-        yield
+            fcntl.flock(self.file, fcntl.LOCK_EX)
+        self.since = time.monotonic()
+
+    def between_rounds(self):
+        """Let others in after a minute. A round is never split, so its pairs stay together."""
+        if time.monotonic() - self.since > 60:
+            fcntl.flock(self.file, fcntl.LOCK_UN)
+            time.sleep(.5)
+            self.acquire()
 
 
 def quiet_cpu():
