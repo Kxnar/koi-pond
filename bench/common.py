@@ -181,22 +181,24 @@ def spread(values):
     return {'median': median(values), 'min': min(values), 'max': max(values)}
 
 
-def difference(before, after):
-    """Median paired change, and a range that holds the true median at least 99% of the time.
+def difference(before, after, comparisons=1):
+    """Median paired change, and a range for the true median from an order-statistic (sign) test.
 
-    The range is an order-statistic (sign test) interval. It assumes nothing about the shape
-    of the noise. With eight pairs it is simply their full range.
+    One run makes many comparisons, and at 99% each some would look like changes by luck. So
+    the range is widened until all of them hold together at least 99% of the time.
+    It assumes nothing about the shape of the noise.
     """
-    changes = sorted(b / a - 1 for a, b in zip(before, after) if a)
-    if not changes:
-        return None
-    n, trim = len(changes), 0
-    while 2 * sum(comb(n, i) for i in range(trim + 2)) / 2**n <= .01:
+    changes = sorted(b / a - 1 for a, b in zip(before, after))
+    n = len(changes)
+
+    def miss(trim):
+        return comparisons * 2 * sum(comb(n, i) for i in range(trim + 1)) / 2**n
+    trim = 0
+    while miss(trim + 1) <= .01:
         trim += 1
     low, high = changes[trim], changes[n - 1 - trim]
-    return {'median': median(changes), 'low': low, 'high': high, 'pairs': n,
-            'confidence': 1 - 2 * sum(comb(n, i) for i in range(trim + 1)) / 2**n,
-            'beyond_noise': low > 0 or high < 0}
+    return {'median': median(changes), 'low': low, 'high': high, 'pairs': n, 'comparisons': comparisons,
+            'confidence': 1 - miss(trim), 'beyond_noise': low > 0 or high < 0}
 
 
 # --- Environment ---
