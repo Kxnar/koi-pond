@@ -1,4 +1,5 @@
 #pragma once
+#include "damage.hpp"
 #include "weather.hpp"
 #ifndef KOI_TEXT_ONLY
 #include "glyph_atlas.hpp"
@@ -6,9 +7,6 @@
 #endif
 
 namespace koi {
-struct DamageRect {
-    int x, y, w, h;
-};
 // Optional geometry shared by the desktop renderers and the Hyprlock label.
 // Directions are sampled along the fish's actual trail, before its tail beat.
 constexpr int segments = 38;
@@ -39,6 +37,11 @@ struct Pond {
     double unit;
     const uint32_t *pal = nullptr;
     std::vector<Cell> grid, previous;
+    // Damage is relative to the last frame sent to the compositor. That can be
+    // newer than the contents of the buffer being drawn.
+    std::vector<Cell> shown;
+    uint32_t shown_water = ~0u;
+    DamageCover cover;
     const uint8_t *glyph_data = nullptr;
     std::vector<uint8_t> glyph_buf;
     std::array<int8_t, 128> glyph_ymin{};
@@ -257,6 +260,8 @@ struct Pond {
         grid.shrink_to_fit();
         previous.clear();
         previous.shrink_to_fit();
+        shown.clear();
+        shown.shrink_to_fit();
         samples_buf.clear();
         samples_buf.shrink_to_fit();
         lily_cells.clear();
@@ -770,6 +775,23 @@ struct Pond {
     }
 
 #ifndef KOI_TEXT_ONLY
+    // List what differs from the last frame shown, and remember this one.
+    void findDamage(std::vector<DamageRect> &damage) {
+        damage.clear();
+        if (shown.size() != grid.size() || shown_water != pal[Water]) {
+            damage.push_back({0, 0, w, h});
+        } else {
+            cover.mask.compare(shown.data(), grid.data(), cols, rows);
+            cover.cover([&](int x, int y, int across, int down) {
+                int left = x * cw, top = y * ch;
+                damage.push_back({left, top, std::min(w - left, across * cw), std::min(h - top, down * ch)});
+            });
+        }
+        shown = grid;
+        shown_water = pal[Water];
+    }
+
+    // Bring one buffer up to date. It may be several frames old, or new.
     void drawDamageWithState(double t, const uint32_t *colors, uint32_t *buffer,
                              std::vector<Cell> &prev_grid, uint32_t &prev_water,
                              std::vector<DamageRect> *damage, bool force_full = false) {
@@ -782,16 +804,13 @@ struct Pond {
         uint32_t water_rgb = pal[Water];
         bool full = force_full || (prev_water != water_rgb);
         if (damage)
-            damage->clear();
-        if (full && damage)
-            damage->push_back({0, 0, w, h});
+            findDamage(*damage);
 
         // Repaint only changed glyphs, including the space left behind a tail.
         for (int y = 0; y < rows; y++) {
             int row_off = y * cols;
             int py0 = y * ch;
             int max_j = std::min(ch, h - py0);
-            int span_x0 = -1, span_x1 = -1;
             const Cell *grow = &grid[row_off];
             const Cell *prow = &prev_grid[row_off];
             for (int x = 0; x < cols; x++) {
@@ -799,19 +818,6 @@ struct Pond {
                 Cell prev = prow[x];
                 if (!full && cell == prev)
                     continue;
-                if (!full && damage) {
-                    if (span_x0 < 0) {
-                        span_x0 = x;
-                        span_x1 = x;
-                    } else if (x - span_x1 <= 6) {
-                        span_x1 = x;
-                    } else {
-                        int px0 = span_x0 * cw;
-                        int px1 = std::min(w, (span_x1 + 1) * cw);
-                        damage->push_back({px0, py0, px1 - px0, max_j});
-                        span_x0 = span_x1 = x;
-                    }
-                }
                 int px = x * cw;
                 int end = std::min(cw, w - px);
                 if (!cell.ch) {
@@ -841,58 +847,6 @@ struct Pond {
                         std::fill_n(buffer + (py0 + j) * w + px, end, water_rgb);
                 }
             }
-            if (!full && damage && span_x0 >= 0) {
-                int px0 = span_x0 * cw;
-                int px1 = std::min(w, (span_x1 + 1) * cw);
-                damage->push_back({px0, py0, px1 - px0, max_j});
-            }
-        }
-        // Coalesce adjacent/nearby damage rects only when bounding-box waste stays small.
-        if (!full && damage && damage->size() > 1) {
-            auto can_merge = [&](const DamageRect &a, const DamageRect &b, int pad_x, int pad_y,
-                                 DamageRect &u) {
-                if (a.x > b.x + b.w + pad_x || b.x > a.x + a.w + pad_x ||
-                    a.y > b.y + b.h + pad_y || b.y > a.y + a.h + pad_y)
-                    return false;
-                int nx0 = std::min(a.x, b.x), ny0 = std::min(a.y, b.y);
-                int nx1 = std::max(a.x + a.w, b.x + b.w), ny1 = std::max(a.y + a.h, b.y + b.h);
-                int uw = nx1 - nx0, uh = ny1 - ny0;
-                int64_t ua = int64_t(uw) * uh;
-                int64_t sum = int64_t(a.w) * a.h + int64_t(b.w) * b.h;
-                if (ua > sum + std::max<int64_t>(sum / 2, 4096))
-                    return false;
-                u = {nx0, ny0, uw, uh};
-                return true;
-            };
-            std::vector<DamageRect> merged;
-            merged.reserve(32);
-            for (const auto &r : *damage) {
-                bool combined = false;
-                for (auto it = merged.rbegin(); it != merged.rend(); ++it) {
-                    if (it->y + it->h + ch < r.y)
-                        break;
-                    DamageRect u;
-                    if (can_merge(*it, r, cw * 4, ch, u)) {
-                        *it = u;
-                        combined = true;
-                        break;
-                    }
-                }
-                if (!combined)
-                    merged.push_back(r);
-            }
-            for (size_t i = 0; i < merged.size(); i++) {
-                for (size_t j = i + 1; j < merged.size();) {
-                    DamageRect u;
-                    if (can_merge(merged[i], merged[j], cw * 2, ch, u)) {
-                        merged[i] = u;
-                        merged.erase(merged.begin() + ptrdiff_t(j));
-                    } else {
-                        j++;
-                    }
-                }
-            }
-            damage->swap(merged);
         }
         prev_grid.swap(grid);
         prev_water = water_rgb;

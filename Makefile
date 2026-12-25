@@ -113,10 +113,11 @@ build/test-%: tests/%.cpp | build
 -include $(wildcard build/*.d)
 
 .PHONY: test
-test: build/test-effects build/test-music build/test-weather libpond.so
+test: build/test-effects build/test-music build/test-weather build/test-damage libpond.so
 	./build/test-effects
 	./build/test-music
 	./build/test-weather
+	./build/test-damage
 	PYTHONPATH=python python3 -B tests/config.py
 	XDG_CONFIG_HOME="$(CURDIR)/build/test-config" python3 tests/terminal.py ./python/terminal.py
 
