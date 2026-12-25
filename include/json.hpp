@@ -1,5 +1,6 @@
 #pragma once
 #include <cctype>
+#include <climits>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -31,7 +32,12 @@ struct Json {
     }
     int integer(const char *k, int def = 0) const {
         const Json *v = get(k);
-        return (v && v->type == Num) ? int(std::lround(v->n)) : def;
+        if (!v || v->type != Num || !std::isfinite(v->n))
+            return def;
+        double r = std::round(v->n);
+        if (r < double(INT_MIN) || r > double(INT_MAX))
+            return def;
+        return int(r);
     }
     bool boolean(const char *k, bool def = false) const {
         const Json *v = get(k);
