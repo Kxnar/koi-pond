@@ -308,16 +308,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('variants', nargs='*', default=VARIANTS, help=f'default: {" ".join(VARIANTS)}')
     parser.add_argument('--base', default=common.BASE)
-    parser.add_argument('--rounds', type=int, default=2)
-    parser.add_argument('--seconds', type=float, default=4, help='length of each moving window')
-    parser.add_argument('--paused', type=float, default=1.5, help='length of each paused window')
-    parser.add_argument('--long', action='store_true', help='6 rounds of 8 s and 5 s, nearly 2 minutes per variant')
+    parser.add_argument('--rounds', type=int, default=3)
+    parser.add_argument('--seconds', type=float, default=3, help='length of each moving window')
+    parser.add_argument('--paused', type=float, default=3, help='length of the paused window in the first round')
+    parser.add_argument('--long', action='store_true', help='8 rounds of 8 s, and 20 s paused. Nearly two minutes per variant')
     parser.add_argument('--scanout', action='store_true', help='let Sway show a lone wallpaper without compositing')
     parser.add_argument('--no-trace', action='store_true', help='leave out the preloaded counter, to check its cost')
     parser.add_argument('--out', help='write the JSON here instead of the cache')
     args = parser.parse_args()
     if args.long:
-        args.rounds, args.seconds, args.paused = 6, 8, 5
+        args.rounds, args.seconds, args.paused = 8, 8, 20
     signal.signal(signal.SIGTERM, lambda *_: sys.exit('Stopped'))
     variants = prepare([re.sub('=base\\b', f'={args.base}', v) for v in args.variants])
     results = [{'name': v.name, 'build': v.build.label, 'env': v.env, 'moving': [], 'paused': []} for v in variants]
@@ -340,9 +340,10 @@ def main():
                     results[i]['moving'].append(window(sway, args.seconds, wallpaper))
                     if not args.no_trace and results[i]['moving'][-1]['frames']['commits'] < 3:
                         sys.exit('The frame counter saw no frames')
-                    wallpaper.pause()
-                    time.sleep(1)
-                    results[i]['paused'].append(window(sway, args.paused, wallpaper))
+                    if r == 0:
+                        wallpaper.pause()
+                        time.sleep(1)
+                        results[i]['paused'].append(window(sway, args.paused, wallpaper))
                     wallpaper.stop()
                     time.sleep(.3)
                 idle.append(window(sway, 2))
