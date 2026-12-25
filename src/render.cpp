@@ -43,7 +43,6 @@ static bool create_shm_buffer(wl_shm *shm, ShmBuffer &buf, int w, int h) {
     buf.busy = false;
     buf.prev_grid.clear();
     buf.prev_water = ~0u;
-    wl_buffer_add_listener(wbuf, &kBufListener, &buf);
     return true;
 }
 
@@ -93,16 +92,26 @@ bool App::render_output_shm(Output &o, bool is_animation) {
     }
 
     ShmBuffer &buf = o.slots[slot_idx];
+    // Drivers want rows that start on 256-byte boundaries. A still frame goes
+    // through shared memory, which the compositor copies and hands back.
+    bool direct = direct_buffers && animating && output_exposed(o) && o.width % 64 == 0;
     bool newly_created = false;
-    if (!buf.buffer || buf.width != o.width || buf.height != o.height) {
-        if (!create_shm_buffer(shm, buf, o.width, o.height))
+    if (!buf.buffer || buf.width != o.width || buf.height != o.height || direct != (buf.dmabuf >= 0)) {
+        if (!(direct && create_direct_buffer(buf, o.width, o.height)) &&
+            !create_shm_buffer(shm, buf, o.width, o.height))
             return false;
+        wl_buffer_add_listener(buf.buffer, &kBufListener, &buf);
         newly_created = true;
     }
     bool force_full = newly_created || buf.prev_grid.empty();
+    buf.access(true);
     o.pond->drawDamageWithState(current_t(), cfg.colors, buf.pixels, buf.prev_grid, buf.prev_water, &o.damage,
                                 force_full);
+    buf.access(false);
     o.needs_static_redraw = false;
+    if (!newly_created && o.damage.empty())
+        return false; // The screen already shows this frame.
+    o.still = buf.dmabuf < 0;
 
     if (is_animation) {
         if (o.frame_cb)
@@ -122,7 +131,7 @@ bool App::render_output_shm(Output &o, bool is_animation) {
 
     buf.busy = true;
     wl_surface_attach(o.surface, buf.buffer, 0, 0);
-    if (force_full || o.damage.empty()) {
+    if (newly_created) {
         wl_surface_damage_buffer(o.surface, 0, 0, o.width, o.height);
     } else {
         for (const auto &r : o.damage)
@@ -159,6 +168,18 @@ bool App::render_output(Output &o, bool is_animation) {
         o.vk_out.destroy();
     }
     return render_output_shm(o, is_animation);
+}
+
+// Leave a still frame behind in ordinary shared memory, so that everything the
+// animation needed can be freed.
+void App::settle(Output &o) {
+    if (o.vk_out.swapchain || !o.still) {
+        o.vk_out.destroy();
+        render_output(o, false);
+        if (display)
+            wl_display_flush(display);
+    }
+    o.release_idle_buffers();
 }
 
 void App::redraw_all() {

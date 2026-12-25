@@ -56,17 +56,10 @@ void App::schedule() {
     if (has_cfg)
         local.publish(runtime_dir, cfg);
 
-    // Release idle Vulkan swapchains -> commit 1 static SHM frame -> release SHM on wl_buffer.release
     bool any_vk_left = false;
     for (auto &o : outputs) {
         if (!animating || !output_exposed(*o)) {
-            if (o->vk_out.swapchain) {
-                o->vk_out.destroy();
-                render_output(*o, false);
-                if (display)
-                    wl_display_flush(display);
-            }
-            o->release_idle_buffers();
+            settle(*o);
         } else if (o->vk_out.swapchain) {
             any_vk_left = true;
         }
@@ -244,11 +237,10 @@ int main(int, char **argv) {
             if (wl_display_read_events(app.display) < 0)
                 break;
             wl_display_dispatch_pending(app.display);
-            // Release idle buffers as soon as wl_buffer.release arrives
-            if (!app.animating) {
-                for (auto &o : app.outputs)
-                    o->release_idle_buffers();
-            }
+            // Free the last buffers as soon as the compositor hands them back.
+            for (auto &o : app.outputs)
+                if (!app.animating || !app.output_exposed(*o))
+                    app.settle(*o);
         } else {
             wl_display_cancel_read(app.display);
         }
@@ -358,6 +350,8 @@ int main(int, char **argv) {
         zxdg_output_manager_v1_destroy(app.xdg_out_mgr);
     if (app.layer_shell)
         zwlr_layer_shell_v1_destroy(app.layer_shell);
+    if (app.dmabuf)
+        zwp_linux_dmabuf_v1_destroy(app.dmabuf);
     if (app.shm)
         wl_shm_destroy(app.shm);
     if (app.compositor)
