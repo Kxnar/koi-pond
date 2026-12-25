@@ -686,24 +686,25 @@ struct Pond {
             for (int y = top; y <= bot; y++) {
                 float py = (y + .5f) * fch - my;
                 float px = (left + .5f) * fcw - mx;
-                Sample *srow = &samples_buf[(y - y0) * stride - x0];
+                Sample *srow = &samples_buf[(y - y0) * stride];
                 for (int x = left; x <= right; x++, px += fcw) {
                     float along = px * dx + py * dy;
                     float across = px * nx + py * ny;
                     float beyond = std::max(0.f, std::abs(along) - half);
                     float dist2 = beyond * beyond + across * across;
-                    if (dist2 < srow[x].dist && dist2 <= seg_r2) {
+                    Sample &s = srow[x - x0];
+                    if (dist2 < s.dist && dist2 <= seg_r2) {
                         float t_along = std::clamp(along * inv_half, -1.f, 1.f);
-                        srow[x] = {(u_base + t_along * .5f) * inv_count, across * inv_L, dist2};
+                        s = {(u_base + t_along * .5f) * inv_count, across * inv_L, dist2};
                     }
                 }
             }
         }
         for (int y = y0; y <= y1; y++) {
-            const Sample *srow = &samples_buf[(y - y0) * stride - x0];
+            const Sample *srow = &samples_buf[(y - y0) * stride];
             Cell *grow = &grid[y * cols];
             for (int x = x0; x <= x1; x++) {
-                auto [fu, fv, fd2] = srow[x];
+                auto [fu, fv, fd2] = srow[x - x0];
                 if (fu <= 0.f || fu >= 1.f)
                     continue;
                 double u = fu, v = fv;
