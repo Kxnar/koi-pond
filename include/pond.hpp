@@ -594,7 +594,8 @@ struct Pond {
                 double cs = gpu ? std::cos(sway) : fcos(sway);
                 double sn = gpu ? std::sin(sway) : fsin(sway);
                 Vec rot = dir * cs + dir.normal() * sn;
-                directions[i] = rot * (1.0 / rot.length());
+                double len = rot.length();
+                directions[i] = len > 0 ? rot * (1.0 / len) : Vec{1, 0};
                 spine[i] = spine[i - 1] + directions[i] * seg_len;
             }
         };
