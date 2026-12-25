@@ -1,11 +1,30 @@
 #pragma once
 #include "weather.hpp"
+#if defined(__x86_64__)
+#include <immintrin.h>
+#endif
 #ifndef KOI_TEXT_ONLY
 #include "glyph_atlas.hpp"
 #include <dlfcn.h>
 #endif
 
 namespace koi {
+inline bool &forcePortableDispatch() {
+    static bool force = false;
+    return force;
+}
+inline bool useAvx2() {
+#if defined(__x86_64__)
+    static const bool supported = [] {
+        __builtin_cpu_init();
+        return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("bmi") &&
+               __builtin_cpu_supports("bmi2");
+    }();
+    return supported && !forcePortableDispatch();
+#else
+    return false;
+#endif
+}
 struct DamageRect {
     int x, y, w, h;
 };
@@ -43,6 +62,12 @@ struct Pond {
     std::vector<uint8_t> glyph_buf;
     std::array<int8_t, 128> glyph_ymin{};
     std::array<int8_t, 128> glyph_ymax{};
+    std::array<uint64_t, 128> glyph_row_mask{};
+    int glyph_t_stride = 0;
+    std::vector<uint16_t> glyph_t;
+    std::vector<uint8_t> glyph_xmin;
+    std::vector<uint8_t> glyph_xend;
+    std::vector<int> diff_cols;
     std::vector<Route> paths;
     uint32_t old_water = ~0u;
 
@@ -233,21 +258,41 @@ struct Pond {
         }
         glyph_ymin.fill(int8_t(std::min(127, ch)));
         glyph_ymax.fill(-1);
+        glyph_row_mask.fill(0);
+        glyph_t_stride = std::max(8, cw);
+        glyph_t.assign(94u * size_t(ch) * size_t(glyph_t_stride), 0);
+        glyph_xmin.assign(94u * size_t(ch), uint8_t(std::min(255, cw)));
+        glyph_xend.assign(94u * size_t(ch), 0);
         for (int c = 33; c < 127; c++) {
             int ymin = ch, ymax = -1;
+            uint64_t rmask = 0;
+            size_t gi = size_t(c - 33);
             for (int y = 0; y < ch; y++) {
                 const uint8_t *row = glyphRow(char(c), y);
+                uint16_t *trow = &glyph_t[(gi * size_t(ch) + size_t(y)) * size_t(glyph_t_stride)];
+                int xmin = cw, xend = 0;
                 for (int x = 0; x < cw; x++) {
-                    if (row[x]) {
-                        if (y < ymin)
-                            ymin = y;
-                        ymax = y;
-                        break;
+                    uint32_t a = row[x];
+                    trow[x] = uint16_t(a + (a >> 7));
+                    if (a) {
+                        if (x < xmin)
+                            xmin = x;
+                        xend = x + 1;
                     }
+                }
+                glyph_xmin[gi * size_t(ch) + size_t(y)] = uint8_t(std::min(255, xmin));
+                glyph_xend[gi * size_t(ch) + size_t(y)] = uint8_t(std::min(255, xend));
+                if (xend > 0) {
+                    if (y < ymin)
+                        ymin = y;
+                    ymax = y;
+                    if (y < 64)
+                        rmask |= (uint64_t(1) << y);
                 }
             }
             glyph_ymin[c] = int8_t(std::min(127, ymin));
             glyph_ymax[c] = int8_t(std::min(127, ymax));
+            glyph_row_mask[c] = rmask;
         }
     }
 #endif
@@ -261,6 +306,8 @@ struct Pond {
         samples_buf.shrink_to_fit();
         lily_cells.clear();
         lily_cells.shrink_to_fit();
+        diff_cols.clear();
+        diff_cols.shrink_to_fit();
         lily_pal_valid = false;
         old_water = ~0u;
     }
@@ -770,6 +817,279 @@ struct Pond {
     }
 
 #ifndef KOI_TEXT_ONLY
+    static int findChangedColsPortable(const Cell *grow, const Cell *prow, int cols, int *out) {
+        int n = 0;
+        for (int x = 0; x < cols; x++) {
+            if (grow[x] != prow[x])
+                out[n++] = x;
+        }
+        return n;
+    }
+
+    static int findNonEmptyColsPortable(const Cell *grow, int cols, int *out) {
+        int n = 0;
+        for (int x = 0; x < cols; x++) {
+            if (grow[x].ch)
+                out[n++] = x;
+        }
+        return n;
+    }
+
+#if defined(__x86_64__)
+    __attribute__((target("avx2,bmi,bmi2")))
+    static int findChangedColsAvx2(const Cell *grow, const Cell *prow, int cols, int *out) {
+        int n = 0;
+        int x = 0;
+        for (; x + 16 <= cols; x += 16) {
+            __m256i eq0 = _mm256_cmpeq_epi32(
+                _mm256_loadu_si256(reinterpret_cast<const __m256i *>(grow + x)),
+                _mm256_loadu_si256(reinterpret_cast<const __m256i *>(prow + x)));
+            __m256i eq1 = _mm256_cmpeq_epi32(
+                _mm256_loadu_si256(reinterpret_cast<const __m256i *>(grow + x + 8)),
+                _mm256_loadu_si256(reinterpret_cast<const __m256i *>(prow + x + 8)));
+            if (_mm256_movemask_epi8(_mm256_and_si256(eq0, eq1)) == -1)
+                continue;
+            unsigned m0 = (~unsigned(_mm256_movemask_ps(_mm256_castsi256_ps(eq0)))) & 0xffu;
+            unsigned m1 = (~unsigned(_mm256_movemask_ps(_mm256_castsi256_ps(eq1)))) & 0xffu;
+            unsigned mask = m0 | (m1 << 8);
+            while (mask) {
+                out[n++] = x + __builtin_ctz(mask);
+                mask &= mask - 1;
+            }
+        }
+        for (; x + 8 <= cols; x += 8) {
+            __m256i eq = _mm256_cmpeq_epi32(
+                _mm256_loadu_si256(reinterpret_cast<const __m256i *>(grow + x)),
+                _mm256_loadu_si256(reinterpret_cast<const __m256i *>(prow + x)));
+            unsigned mask = (~unsigned(_mm256_movemask_ps(_mm256_castsi256_ps(eq)))) & 0xffu;
+            while (mask) {
+                out[n++] = x + __builtin_ctz(mask);
+                mask &= mask - 1;
+            }
+        }
+        for (; x < cols; x++) {
+            if (grow[x] != prow[x])
+                out[n++] = x;
+        }
+        return n;
+    }
+
+    __attribute__((always_inline, target("avx2,bmi,bmi2")))
+    static inline void blit8Avx2(uint32_t *dst, const uint16_t *trow, __m256i v_base,
+                                 __m256i v_diff, __m256i mask8_lo, __m256i mask8_hi) {
+        __m256i tall = _mm256_broadcastsi128_si256(
+            _mm_loadu_si128(reinterpret_cast<const __m128i *>(trow)));
+        __m256i tlo = _mm256_shuffle_epi8(tall, mask8_lo);
+        __m256i thi = _mm256_shuffle_epi8(tall, mask8_hi);
+        __m256i plo = _mm256_srli_epi16(_mm256_add_epi16(v_base, _mm256_mullo_epi16(v_diff, tlo)), 8);
+        __m256i phi = _mm256_srli_epi16(_mm256_add_epi16(v_base, _mm256_mullo_epi16(v_diff, thi)), 8);
+        __m256i out = _mm256_packus_epi16(plo, phi);
+        _mm256_storeu_si256(reinterpret_cast<__m256i *>(dst), out);
+    }
+
+    __attribute__((target("avx2,bmi,bmi2")))
+    void blitRowCellsAvx2(uint32_t *buffer, int py0, int max_j, uint32_t water_rgb, bool full,
+                          const Cell *grow, const Cell *prow, const int *changed, int n) const {
+        const uint32_t wrgb = water_rgb & 0xffffffu;
+        const __m256i v_water = _mm256_set1_epi32(int(wrgb));
+        const __m128i v_water128 = _mm256_castsi256_si128(v_water);
+        const __m128i v_water_u16 = _mm_cvtepu8_epi16(_mm_cvtsi32_si128(int(wrgb)));
+        const __m256i v_base = _mm256_broadcastq_epi64(_mm_slli_epi16(v_water_u16, 8));
+        // Shuffle 8 uint16_t weights into two ymm regs so vpackuswb lands pixels in order.
+        const __m256i mask7_lo = _mm256_setr_epi8(
+            0, 1, 0, 1, 0, 1, 0, 1, 2, 3, 2, 3, 2, 3, 2, 3,
+            6, 7, 6, 7, 6, 7, 6, 7, 8, 9, 8, 9, 8, 9, 8, 9);
+        const __m256i mask7_hi = _mm256_setr_epi8(
+            4, 5, 4, 5, 4, 5, 4, 5, 6, 7, 6, 7, 6, 7, 6, 7,
+            10, 11, 10, 11, 10, 11, 10, 11, 12, 13, 12, 13, 12, 13, 12, 13);
+        const __m256i mask8_lo = _mm256_setr_epi8(
+            0, 1, 0, 1, 0, 1, 0, 1, 2, 3, 2, 3, 2, 3, 2, 3,
+            8, 9, 8, 9, 8, 9, 8, 9, 10, 11, 10, 11, 10, 11, 10, 11);
+        const __m256i mask8_hi = _mm256_setr_epi8(
+            4, 5, 4, 5, 4, 5, 4, 5, 6, 7, 6, 7, 6, 7, 6, 7,
+            12, 13, 12, 13, 12, 13, 12, 13, 14, 15, 14, 15, 14, 15, 14, 15);
+        const uint64_t valid_rows = max_j >= 64 ? ~uint64_t(0) : ((uint64_t(1) << max_j) - 1);
+        const uint16_t *gt_base = glyph_t.data();
+        const int tstride = glyph_t_stride;
+
+        for (int ci = 0; ci < n; ci++) {
+            int x = changed[ci];
+            Cell cell = grow[x];
+            Cell prev = prow[x];
+            int px = x * cw;
+            int end = std::min(cw, w - px);
+            uint64_t new_mask = cell.ch ? (glyph_row_mask[uint8_t(cell.ch)] & valid_rows) : 0;
+            uint64_t clear_mask = 0;
+            if (!full && prev.ch && prev.ch != cell.ch)
+                clear_mask = (glyph_row_mask[uint8_t(prev.ch)] & valid_rows) & ~new_mask;
+
+            while (clear_mask) {
+                int j = __builtin_ctzll(clear_mask);
+                clear_mask &= clear_mask - 1;
+                uint32_t *dst = buffer + (py0 + j) * w + px;
+                if (end == 7) {
+                    _mm_storeu_si128(reinterpret_cast<__m128i *>(dst), v_water128);
+                    _mm_storeu_si128(reinterpret_cast<__m128i *>(dst + 3), v_water128);
+                } else if (end >= 8) {
+                    for (int i = 0; i + 8 <= end; i += 8)
+                        _mm256_storeu_si256(reinterpret_cast<__m256i *>(dst + i), v_water);
+                    if (end & 7)
+                        _mm256_storeu_si256(reinterpret_cast<__m256i *>(dst + end - 8), v_water);
+                } else {
+                    for (int i = 0; i < end; i++)
+                        dst[i] = wrgb;
+                }
+            }
+
+            if (!new_mask)
+                continue;
+
+            // (water*256 + (fg - water)*t) stays in [0, 65280], so unsigned 16-bit mod 2^16 is exact.
+            __m128i fg_u16 = _mm_cvtepu8_epi16(_mm_cvtsi32_si128(int(cell.rgb)));
+            __m256i v_diff = _mm256_broadcastq_epi64(_mm_sub_epi16(fg_u16, v_water_u16));
+            size_t gi = size_t(uint8_t(cell.ch) - 33);
+            const uint16_t *gt = gt_base + gi * size_t(ch) * size_t(tstride);
+
+            if (end == 7) {
+                while (new_mask) {
+                    int j = __builtin_ctzll(new_mask);
+                    new_mask &= new_mask - 1;
+                    const uint16_t *trow = gt + size_t(j) * size_t(tstride);
+                    __m256i tall = _mm256_broadcastsi128_si256(
+                        _mm_loadu_si128(reinterpret_cast<const __m128i *>(trow)));
+                    __m256i tlo = _mm256_shuffle_epi8(tall, mask7_lo);
+                    __m256i thi = _mm256_shuffle_epi8(tall, mask7_hi);
+                    __m256i plo = _mm256_srli_epi16(_mm256_add_epi16(v_base, _mm256_mullo_epi16(v_diff, tlo)), 8);
+                    __m256i phi = _mm256_srli_epi16(_mm256_add_epi16(v_base, _mm256_mullo_epi16(v_diff, thi)), 8);
+                    __m256i out = _mm256_packus_epi16(plo, phi);
+                    uint32_t *dst = buffer + (py0 + j) * w + px;
+                    _mm_storeu_si128(reinterpret_cast<__m128i *>(dst), _mm256_castsi256_si128(out));
+                    _mm_storeu_si128(reinterpret_cast<__m128i *>(dst + 3), _mm256_extracti128_si256(out, 1));
+                }
+            } else if (end >= 8) {
+                bool sparse_ok = full || !prev.ch || prev.ch == cell.ch;
+                const uint8_t *gxmin = &glyph_xmin[gi * size_t(ch)];
+                const uint8_t *gxend = &glyph_xend[gi * size_t(ch)];
+                while (new_mask) {
+                    int j = __builtin_ctzll(new_mask);
+                    new_mask &= new_mask - 1;
+                    const uint16_t *trow = gt + size_t(j) * size_t(tstride);
+                    uint32_t *dst = buffer + (py0 + j) * w + px;
+                    if (sparse_ok && int(gxend[j]) - int(gxmin[j]) <= 8) {
+                        if (int(gxmin[j]) < end) {
+                            int start = std::min(int(gxmin[j]), end - 8);
+                            blit8Avx2(dst + start, trow + start, v_base, v_diff, mask8_lo, mask8_hi);
+                        }
+                    } else {
+                        for (int i = 0; i + 8 <= end; i += 8)
+                            blit8Avx2(dst + i, trow + i, v_base, v_diff, mask8_lo, mask8_hi);
+                        if (end & 7)
+                            blit8Avx2(dst + end - 8, trow + end - 8, v_base, v_diff, mask8_lo, mask8_hi);
+                    }
+                }
+            } else {
+                while (new_mask) {
+                    int j = __builtin_ctzll(new_mask);
+                    new_mask &= new_mask - 1;
+                    const uint16_t *trow = gt + size_t(j) * size_t(tstride);
+                    uint32_t *dst = buffer + (py0 + j) * w + px;
+                    for (int i = 0; i < end; i++)
+                        dst[i] = mix256(wrgb, cell.rgb, trow[i]);
+                }
+            }
+        }
+    }
+#endif
+
+    void blitRowCellsPortable(uint32_t *buffer, int py0, int max_j, uint32_t water_rgb, bool full,
+                              const Cell *grow, const Cell *prow, const int *changed, int n) const {
+        const uint16_t *gt_base = glyph_t.data();
+        const int tstride = glyph_t_stride;
+        if (ch <= 64) {
+            const uint64_t valid_rows = max_j >= 64 ? ~uint64_t(0) : ((uint64_t(1) << max_j) - 1);
+            for (int ci = 0; ci < n; ci++) {
+                int x = changed[ci];
+                Cell cell = grow[x];
+                Cell prev = prow[x];
+                int px = x * cw;
+                int end = std::min(cw, w - px);
+                uint64_t new_mask = cell.ch ? (glyph_row_mask[uint8_t(cell.ch)] & valid_rows) : 0;
+                bool has_other_prev = !full && prev.ch && prev.ch != cell.ch;
+                uint64_t clear_mask =
+                    has_other_prev ? ((glyph_row_mask[uint8_t(prev.ch)] & valid_rows) & ~new_mask) : 0;
+                const uint8_t *pxmin =
+                    has_other_prev ? &glyph_xmin[size_t(uint8_t(prev.ch) - 33) * size_t(ch)] : nullptr;
+                const uint8_t *pxend =
+                    has_other_prev ? &glyph_xend[size_t(uint8_t(prev.ch) - 33) * size_t(ch)] : nullptr;
+
+                while (clear_mask) {
+                    int j = __builtin_ctzll(clear_mask);
+                    clear_mask &= clear_mask - 1;
+                    int lo = pxmin[j];
+                    int hi = std::min(end, int(pxend[j]));
+                    if (lo < hi)
+                        std::fill_n(buffer + (py0 + j) * w + px + lo, hi - lo, water_rgb);
+                }
+
+                if (!new_mask)
+                    continue;
+
+                size_t gi = size_t(uint8_t(cell.ch) - 33);
+                const uint16_t *gt = gt_base + gi * size_t(ch) * size_t(tstride);
+                const uint8_t *gxmin = &glyph_xmin[gi * size_t(ch)];
+                const uint8_t *gxend = &glyph_xend[gi * size_t(ch)];
+                while (new_mask) {
+                    int j = __builtin_ctzll(new_mask);
+                    new_mask &= new_mask - 1;
+                    int lo = gxmin[j];
+                    int hi = std::min(end, int(gxend[j]));
+                    if (has_other_prev) {
+                        lo = std::min(lo, int(pxmin[j]));
+                        hi = std::min(end, std::max(hi, int(pxend[j])));
+                    }
+                    uint32_t *dst = buffer + (py0 + j) * w + px;
+                    const uint16_t *trow = gt + size_t(j) * size_t(tstride);
+                    for (int i = lo; i < hi; i++)
+                        dst[i] = mix256(water_rgb, cell.rgb, trow[i]);
+                }
+            }
+            return;
+        }
+        for (int ci = 0; ci < n; ci++) {
+            int x = changed[ci];
+            Cell cell = grow[x];
+            Cell prev = prow[x];
+            int px = x * cw;
+            int end = std::min(cw, w - px);
+            if (!cell.ch) {
+                int j0 = 0, j1 = max_j;
+                if (!full && prev.ch) {
+                    j0 = std::min<int>(glyph_ymin[uint8_t(prev.ch)], max_j);
+                    j1 = std::min<int>(glyph_ymax[uint8_t(prev.ch)] + 1, max_j);
+                }
+                for (int j = j0; j < j1; j++)
+                    std::fill_n(buffer + (py0 + j) * w + px, end, water_rgb);
+            } else {
+                int y0 = std::min<int>(glyph_ymin[uint8_t(cell.ch)], max_j);
+                int y1 = std::min<int>(glyph_ymax[uint8_t(cell.ch)] + 1, max_j);
+                int clear_top = (!full && prev.ch) ? std::min<int>(glyph_ymin[uint8_t(prev.ch)], max_j) : y0;
+                int clear_bot = (!full && prev.ch) ? std::min<int>(glyph_ymax[uint8_t(prev.ch)] + 1, max_j) : y1;
+                for (int j = clear_top; j < y0; j++)
+                    std::fill_n(buffer + (py0 + j) * w + px, end, water_rgb);
+                size_t gi = size_t(uint8_t(cell.ch) - 33);
+                const uint16_t *gt = gt_base + gi * size_t(ch) * size_t(tstride);
+                for (int j = y0; j < y1; j++) {
+                    uint32_t *dst = buffer + (py0 + j) * w + px;
+                    const uint16_t *trow = gt + size_t(j) * size_t(tstride);
+                    for (int i = 0; i < end; i++)
+                        dst[i] = mix256(water_rgb, cell.rgb, trow[i]);
+                }
+                for (int j = y1; j < clear_bot; j++)
+                    std::fill_n(buffer + (py0 + j) * w + px, end, water_rgb);
+            }
+        }
+    }
+
     void drawDamageWithState(double t, const uint32_t *colors, uint32_t *buffer,
                              std::vector<Cell> &prev_grid, uint32_t &prev_water,
                              std::vector<DamageRect> *damage, bool force_full = false) {
@@ -783,23 +1103,39 @@ struct Pond {
         bool full = force_full || (prev_water != water_rgb);
         if (damage)
             damage->clear();
-        if (full && damage)
-            damage->push_back({0, 0, w, h});
+        if (full) {
+            if (damage)
+                damage->push_back({0, 0, w, h});
+            std::fill_n(buffer, size_t(w) * size_t(h), water_rgb);
+        }
+        if (int(diff_cols.size()) < cols)
+            diff_cols.resize(size_t(cols));
+        const bool avx2 = useAvx2() && ch <= 64;
 
         // Repaint only changed glyphs, including the space left behind a tail.
         for (int y = 0; y < rows; y++) {
             int row_off = y * cols;
             int py0 = y * ch;
             int max_j = std::min(ch, h - py0);
-            int span_x0 = -1, span_x1 = -1;
             const Cell *grow = &grid[row_off];
             const Cell *prow = &prev_grid[row_off];
-            for (int x = 0; x < cols; x++) {
-                Cell cell = grow[x];
-                Cell prev = prow[x];
-                if (!full && cell == prev)
-                    continue;
-                if (!full && damage) {
+            int n;
+            if (full) {
+                n = findNonEmptyColsPortable(grow, cols, diff_cols.data());
+            } else {
+#if defined(__x86_64__)
+                n = avx2 ? findChangedColsAvx2(grow, prow, cols, diff_cols.data())
+                         : findChangedColsPortable(grow, prow, cols, diff_cols.data());
+#else
+                n = findChangedColsPortable(grow, prow, cols, diff_cols.data());
+#endif
+            }
+            if (!n)
+                continue;
+            if (!full && damage) {
+                int span_x0 = -1, span_x1 = -1;
+                for (int ci = 0; ci < n; ci++) {
+                    int x = diff_cols[ci];
                     if (span_x0 < 0) {
                         span_x0 = x;
                         span_x1 = x;
@@ -812,40 +1148,20 @@ struct Pond {
                         span_x0 = span_x1 = x;
                     }
                 }
-                int px = x * cw;
-                int end = std::min(cw, w - px);
-                if (!cell.ch) {
-                    int j0 = 0, j1 = max_j;
-                    if (!full && prev.ch) {
-                        j0 = std::min<int>(glyph_ymin[uint8_t(prev.ch)], max_j);
-                        j1 = std::min<int>(glyph_ymax[uint8_t(prev.ch)] + 1, max_j);
-                    }
-                    for (int j = j0; j < j1; j++)
-                        std::fill_n(buffer + (py0 + j) * w + px, end, water_rgb);
-                } else {
-                    int y0 = std::min<int>(glyph_ymin[uint8_t(cell.ch)], max_j);
-                    int y1 = std::min<int>(glyph_ymax[uint8_t(cell.ch)] + 1, max_j);
-                    int clear_top = full ? 0 : (prev.ch ? std::min<int>(glyph_ymin[uint8_t(prev.ch)], max_j) : y0);
-                    int clear_bot = full ? max_j : (prev.ch ? std::min<int>(glyph_ymax[uint8_t(prev.ch)] + 1, max_j) : y1);
-                    for (int j = clear_top; j < y0; j++)
-                        std::fill_n(buffer + (py0 + j) * w + px, end, water_rgb);
-                    for (int j = y0; j < y1; j++) {
-                        uint32_t *dst = buffer + (py0 + j) * w + px;
-                        const uint8_t *mrow = glyphRow(cell.ch, j);
-                        for (int i = 0; i < end; i++) {
-                            uint32_t a = mrow[i];
-                            dst[i] = mix256(water_rgb, cell.rgb, a + (a >> 7));
-                        }
-                    }
-                    for (int j = y1; j < clear_bot; j++)
-                        std::fill_n(buffer + (py0 + j) * w + px, end, water_rgb);
+                if (span_x0 >= 0) {
+                    int px0 = span_x0 * cw;
+                    int px1 = std::min(w, (span_x1 + 1) * cw);
+                    damage->push_back({px0, py0, px1 - px0, max_j});
                 }
             }
-            if (!full && damage && span_x0 >= 0) {
-                int px0 = span_x0 * cw;
-                int px1 = std::min(w, (span_x1 + 1) * cw);
-                damage->push_back({px0, py0, px1 - px0, max_j});
-            }
+#if defined(__x86_64__)
+            if (avx2)
+                blitRowCellsAvx2(buffer, py0, max_j, water_rgb, full, grow, prow, diff_cols.data(), n);
+            else
+                blitRowCellsPortable(buffer, py0, max_j, water_rgb, full, grow, prow, diff_cols.data(), n);
+#else
+            blitRowCellsPortable(buffer, py0, max_j, water_rgb, full, grow, prow, diff_cols.data(), n);
+#endif
         }
         // Coalesce adjacent/nearby damage rects only when bounding-box waste stays small.
         if (!full && damage && damage->size() > 1) {
