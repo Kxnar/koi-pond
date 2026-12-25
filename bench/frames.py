@@ -2,7 +2,8 @@
 """Compare the CPU cost of a frame between two refs, on the path the wallpaper uses.
 
 Both builds draw the same frames, alternating in ABBA order on the quietest CPU core.
-The run fails if any pixel differs, or if the candidate reports too little damage, unless --allow-different is given.
+The run fails if any pixel differs, or if the candidate reports too little damage. Pass
+--allow-different to compare such builds anyway.
 """
 
 import argparse
