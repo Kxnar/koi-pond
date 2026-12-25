@@ -40,7 +40,7 @@ The original Python and GTK wallpaper, the first C++ version, and 581a892.
 - The change is the median of the paired differences, with a range from a sign test, which assumes nothing about the shape of the noise. The ranges are wide enough that every p50 and instruction range in a run holds the true change together with at least 99% confidence. If a range includes zero, no change has been shown. Only p50 and instructions get a verdict. p95 and p99 rest on a handful of frames per round.
 - User instructions come from `perf_event_open`. They hardly move on a busy machine, so they show small changes that the clock can't. They say nothing about cache misses or the kernel.
 - Before timing, both builds draw every frame once and compare hashes. One differing pixel stops the run unless you pass `--allow-different`.
-- The same pass copies only the damaged rectangles into a second image, as a compositor would, and counts frames where that image falls out of date. It also counts changed cells, meaning cells with at least one changed pixel. The damaged area is the union of the rectangles. Overlaps make their sum larger.
+- The same pass copies only the damaged rectangles into a second image, as a compositor would, and counts frames where that image falls out of date. A candidate that leaves more pixels out of date than the baseline also stops the run. It also counts changed cells, meaning cells with at least one changed pixel. The damaged area is the union of the rectangles. Overlaps make their sum larger.
 
 "Buffers" is how many buffers the frames alternate between. The wallpaper has two, but draws in the second only while the compositor still holds the first. The live tables show how often that happens.
 

@@ -2,7 +2,7 @@
 """Compare the CPU cost of a frame between two refs, on the path the wallpaper uses.
 
 Both builds draw the same frames, alternating in ABBA order on the quietest CPU core.
-The run fails if any pixel differs, unless --allow-different is given.
+The run fails if any pixel differs, or if the candidate reports too little damage, unless --allow-different is given.
 """
 
 import argparse
@@ -105,6 +105,11 @@ def main():
         if different and not args.allow_different:
             sys.exit(f'DIFFERENT PIXELS: {different} of {len(sides[0][0])} frames in {case[0]} with {case[1]} '
                      f'buffer(s). Pass --allow-different if that is intended.')
+        # Reporting too little damage would look like a speedup.
+        stale = [s[1]['stale_pixels'] for s in sides]
+        if stale[1] > stale[0] and not args.allow_different:
+            sys.exit(f'MISSING DAMAGE: the candidate leaves {stale[1]:.1f} pixels out of date per frame in {case[0]} '
+                     f'with {case[1]} buffer(s), against {stale[0]:.1f}.')
         results.append({'scene': case[0], 'buffers': case[1], 'different_frames': different,
                         'damage': [s[1] for s in sides], 'rounds': [[], []]})
 
