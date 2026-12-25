@@ -74,7 +74,10 @@ struct JsonParser {
         }
         return false;
     }
-    bool parse(Json &v) {
+    static constexpr int kMaxDepth = 64;
+    bool parse(Json &v, int depth = 0) {
+        if (depth >= kMaxDepth)
+            return false;
         ws();
         if (p >= end)
             return false;
@@ -101,7 +104,7 @@ struct JsonParser {
                     return false;
                 p++;
                 Json child;
-                if (!parse(child))
+                if (!parse(child, depth + 1))
                     return false;
                 v.obj.emplace_back(std::move(k), std::move(child));
                 ws();
@@ -127,7 +130,7 @@ struct JsonParser {
             }
             while (p < end) {
                 Json child;
-                if (!parse(child))
+                if (!parse(child, depth + 1))
                     return false;
                 v.arr.push_back(std::move(child));
                 ws();
