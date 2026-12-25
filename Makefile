@@ -131,6 +131,13 @@ test: build/test-effects build/test-music build/test-weather build/test-damage l
 	PYTHONPATH=python python3 -B tests/config.py
 	XDG_CONFIG_HOME="$(CURDIR)/build/test-config" python3 tests/terminal.py ./python/terminal.py
 
+# These need a GPU, and are safe to run in a live session: nothing appears in it.
+.PHONY: test-gpu
+build/test-clock.so: tests/clock.c | build
+	$(CC) -O2 -Wall -Wextra -shared -fPIC $< -o $@ -ldl
+test-gpu: build/test-clock.so koi-wallpaper
+	tests/buffers.sh
+
 install-cli: libpond.so
 	python3 install --cli
 
