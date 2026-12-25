@@ -5,7 +5,7 @@ Works: `frames.py` on every C++ commit back to 3b10666, `live.py` on the C++ ver
 Still to check:
 
 - [x] `power.sh` end to end on a fake power supply folder
-- [ ] `power.sh` stopping when plugged in halfway
+- [x] `power.sh` stopping when plugged in halfway
 - [ ] `frames.py 581a892 581a892` reports only noise, twice
 - [ ] the default `live.py` run, twice, and how far the two runs differ
 - [ ] `live-history.json` for the first Python and C++ versions
