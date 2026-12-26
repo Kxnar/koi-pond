@@ -1,5 +1,6 @@
 #pragma once
 #include <cctype>
+#include <climits>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -31,7 +32,12 @@ struct Json {
     }
     int integer(const char *k, int def = 0) const {
         const Json *v = get(k);
-        return (v && v->type == Num) ? int(std::lround(v->n)) : def;
+        if (!v || v->type != Num || !std::isfinite(v->n))
+            return def;
+        double r = std::round(v->n);
+        if (r < double(INT_MIN) || r > double(INT_MAX))
+            return def;
+        return int(r);
     }
     bool boolean(const char *k, bool def = false) const {
         const Json *v = get(k);
@@ -74,7 +80,10 @@ struct JsonParser {
         }
         return false;
     }
-    bool parse(Json &v) {
+    static constexpr int kMaxDepth = 64;
+    bool parse(Json &v, int depth = 0) {
+        if (depth >= kMaxDepth)
+            return false;
         ws();
         if (p >= end)
             return false;
@@ -101,7 +110,7 @@ struct JsonParser {
                     return false;
                 p++;
                 Json child;
-                if (!parse(child))
+                if (!parse(child, depth + 1))
                     return false;
                 v.obj.emplace_back(std::move(k), std::move(child));
                 ws();
@@ -127,7 +136,7 @@ struct JsonParser {
             }
             while (p < end) {
                 Json child;
-                if (!parse(child))
+                if (!parse(child, depth + 1))
                     return false;
                 v.arr.push_back(std::move(child));
                 ws();

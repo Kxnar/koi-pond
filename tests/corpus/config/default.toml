@@ -1,0 +1,88 @@
+# Save to apply immediately. Motion always stops when unplugged.
+animate = true
+fps = 30
+speed = 1.0
+# Set to true to generate an optional Hyprlock snippet.
+hyprlock = false
+# Use "desktop" to follow a compatible desktop-theme palette.
+palette = "reference"
+
+# Any colour below can also be set here to override every preset.
+# Use a hex value or a role in the current desktop palette, e.g. gold = "accent".
+[overrides]
+
+[reference]
+water = "#19191b"
+wave = "#304849"
+glint = "#496464"
+pad_dark = "#203024"
+pad = "#467042"
+rim = "#619459"
+vein = "#385c39"
+violet = "#b58acb"
+pearl = "#ebddf6"
+pollen = "#efbb57"
+ivory = "#e5ded5"
+scarlet = "#df4834"
+copper = "#a83a29"
+gold = "#efb449"
+honey = "#c88025"
+fin = "#a5a4a2"
+silk = "#b9b4ad"
+eye = "#100f13"
+
+# Desktop palette role and its intensity against the water, or a hex colour.
+[desktop]
+water = "bg"
+wave = "cyan 0.21"
+glint = "cyan 0.4"
+pad_dark = "green 0.14"
+pad = "green 0.46"
+rim = "green_bright 0.6"
+vein = "green 0.33"
+violet = "magenta 0.8"
+pearl = "fg"
+pollen = "accent_bright"
+ivory = "fg"
+scarlet = "accent"
+copper = "accent 0.67"
+gold = "accent_bright"
+honey = "accent 0.85"
+fin = "fg_muted 0.77"
+silk = "fg_muted"
+eye = "bg"
+
+# Optional on both the desktop and Hyprlock. All times are in seconds.
+# Distances and speeds scale with the display (pixels at 1920×1080).
+[follow]
+enabled = false
+speed = 380       # 60–1000 pixels/s
+spread = 145      # 30–400 pixels around the cursor
+linger = 3.0      # 0.2–60 seconds after the last movement
+
+[chase]
+enabled = false
+interval = 35     # 2–600 seconds between starts
+duration = 8      # 1–60 seconds, capped at interval
+speed = 420       # 60–1000 pixels/s
+gap = 65          # 0–400 pixels behind the leader's tail
+
+[click]
+enabled = false
+radius = 260      # 40–700 pixels
+duration = 1.8    # 0.2–8 seconds
+intensity = 1.5   # 0.1–4 brightness
+cooldown = 0.06   # 0–5 seconds between clicks
+
+[music]
+enabled = false   # Default audio output only. Includes non-music sounds.
+sensitivity = 1.0 # 0.1–10, raise for subtler attacks
+cooldown = 0.18   # 0.1–5 seconds between beats
+radius = 265
+duration = 1.0
+intensity = 1.25
+
+[weather]
+mode = "clear"   # clear, rain, snow, breeze, auto (city) or nearby (IP estimate)
+city = ""        # For auto, enter a town and optional country code, e.g. "Paris, FR"
+density = 1.0    # 0.25–2.0 times the usual number of drops, flakes or leaves

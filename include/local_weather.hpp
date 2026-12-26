@@ -70,19 +70,10 @@ struct LocalWeather {
         status = "unavailable";
     }
 
-    void finish() {
-        char data[4096];
-        ssize_t n = read(fetch.fd, data, sizeof data);
-        int result = 0;
-        pid_t child;
-        do {
-            child = waitpid(fetch.pid, &result, 0);
-        } while (child < 0 && errno == EINTR);
-        fetch.pid = -1;
-        fetch.stop();
+    void parseReply(const std::string &body) {
         status = "unavailable";
         Json doc;
-        if (child < 0 || result || n <= 0 || !parse_json(std::string(data, n), doc))
+        if (!parse_json(body, doc))
             return;
         if (coords.empty()) {
             const Json *point = &doc;
@@ -116,6 +107,22 @@ struct LocalWeather {
         mode = conditions(code, wind->n);
         status = "updated";
         last = now();
+    }
+
+    void finish() {
+        char data[4096];
+        ssize_t n = read(fetch.fd, data, sizeof data);
+        int result = 0;
+        pid_t child;
+        do {
+            child = waitpid(fetch.pid, &result, 0);
+        } while (child < 0 && errno == EINTR);
+        fetch.pid = -1;
+        fetch.stop();
+        status = "unavailable";
+        if (child < 0 || result || n <= 0)
+            return;
+        parseReply(std::string(data, size_t(n)));
     }
 
     // Share only the resolved effect and its status. No location or lock artwork.

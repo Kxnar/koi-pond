@@ -58,6 +58,143 @@ struct BlitPushConstants {
     uint32_t water_rgb;
 };
 
+template <class PondT>
+inline void fill_lily_grid(uint32_t *lgrid, double t, const uint32_t *colors, PondT &pond) {
+    pond.resolveLilies();
+    std::memset(lgrid, 0, size_t(pond.cols) * size_t(pond.rows) * sizeof(uint32_t));
+    pond.weather.draw(t, pond.cols, pond.rows, colors, [&](int idx, Cell cell) {
+        lgrid[idx] = 0x80000000u | (uint32_t(cell.ch) << 24u) | cell.rgb;
+    });
+    for (const auto &lc : pond.lily_cells)
+        lgrid[lc.idx] = (uint32_t(uint8_t(lc.cell.ch)) << 24u) | lc.cell.rgb;
+}
+
+template <class PondT>
+inline void fill_gpu_frame(GpuFrame &f, double t, const uint32_t *colors, const PondT &pond) {
+    f.w = pond.w;
+    f.h = pond.h;
+    f.cw = pond.cw;
+    f.ch = pond.ch;
+    f.cols = pond.cols;
+    f.rows = pond.rows;
+    f.unit = float(pond.unit);
+    f.t = float(t);
+    std::memcpy(f.pal, colors, 18 * sizeof(uint32_t));
+    if (pond.effects)
+        f.pal[Glint] = pond.ringColor(colors);
+
+    auto fract_d = [](double x) { return x - std::floor(x); };
+    for (int i = 0; i < 31; i++) {
+        const auto &wc = pond.waves[i];
+        f.wave_data[i][0] = float(pond.w * fract_d(wc.x0 + t * wc.vx));
+        f.wave_data[i][1] = float(wc.y);
+        f.wave_data[i][2] = float(wc.span);
+        f.wave_data[i][3] = float(t * .52 + wc.phase0);
+    }
+    f.ring_count = pond.waterRingCount();
+    for (int i = 0; i < f.ring_count; i++) {
+        auto ring = pond.waterRing(i, t);
+        f.ring_data[i][0] = float(ring.centre.x);
+        f.ring_data[i][1] = float(ring.centre.y);
+        f.ring_data[i][2] = float(ring.radius);
+        f.ring_data[i][3] = float(ring.light);
+    }
+
+    for (int fi = 0; fi < 3; fi++) {
+        int id = 2 - fi;
+        double L = sizes[id] * pond.unit;
+        double beat = pond.tailBeat(id, t);
+        double depth = .91 + .085 * std::sin(t * .66 + id * 2.);
+        constexpr int count = PondT::spine_count;
+        Vec spine[count + 1], dir[count + 1];
+        pond.template buildSpine<true>(id, t, beat, L, spine, dir);
+
+        GpuFish &gf = f.fishes[fi];
+        gf.L = float(L);
+        gf.inv_L = float(1.0 / L);
+        gf.depth = float(depth);
+        gf.seg_half = float(L * .379 / count);
+        gf.id = id;
+
+        // Fins (4 pectoral/pelvic + 1 tail)
+        uint32_t fin_col = (id == 1) ? 14u : 15u; // Honey : Fin
+        int fin_idx = 0;
+        double bx0 = 1e9, by0 = 1e9, bx1 = -1e9, by1 = -1e9;
+        auto expand = [&](double x, double y, double rx, double ry) {
+            bx0 = std::min(bx0, x - rx);
+            bx1 = std::max(bx1, x + rx);
+            by0 = std::min(by0, y - ry);
+            by1 = std::max(by1, y + ry);
+        };
+        auto set_fin = [&](double rx, double ry, double ax, double ay, double len, double wid,
+                           double sweep, double bend, double light, bool tail) {
+            GpuFin &fn = gf.fins[fin_idx++];
+            fn.root[0] = float(rx);
+            fn.root[1] = float(ry);
+            fn.axis[0] = float(ax);
+            fn.axis[1] = float(ay);
+            fn.len = float(len);
+            fn.inv_len = float(1.0 / len);
+            fn.width = float(wid);
+            fn.inv_width = float(1.0 / wid);
+            fn.sweep = float(sweep);
+            fn.bend = float(bend);
+            fn.light = float(light);
+            fn.color_idx = fin_col;
+            fn.is_tail = tail ? 1u : 0u;
+            expand(rx + ax * (len * .5), ry + ay * (len * .5), len, len);
+        };
+        for (double side : {-1., 1.}) {
+            for (int k : {12, 25}) {
+                double fk = (k == 12) ? 1.0 : .66;
+                double nx = -dir[k].y * side, ny = dir[k].x * side;
+                double rx = spine[k].x + nx * (L * .064 * fk);
+                double ry = spine[k].y + ny * (L * .064 * fk);
+                double ang = .79 + .19 * std::sin(beat + side * .6 + k * .4);
+                double cs = std::cos(ang), sn = std::sin(ang);
+                set_fin(rx, ry, dir[k].x * cs + nx * sn, dir[k].y * cs + ny * sn, L * .154 * fk,
+                        L * .048 * fk, -.24 * side, -.69 * side, .71 * depth, false);
+            }
+        }
+        set_fin(spine[count].x - dir[count].x * (L * .012), spine[count].y - dir[count].y * (L * .012),
+                dir[count].x, dir[count].y, L * .265, L * .098, .48 * std::sin(beat - 5.6),
+                1.02 * std::sin(beat - 7.4), .93 * depth, true);
+
+        double radius = .118 * L;
+        double half_seg = L * .379 / count;
+        for (int i = 1; i <= count; i++) {
+            double mx = (spine[i].x + spine[i - 1].x) * .5;
+            double my = (spine[i].y + spine[i - 1].y) * .5;
+            double sr = std::min(radius, L * PondT::lut().seg_max_half[i] * 1.12 + half_seg +
+                                             std::max(pond.cw, pond.ch));
+            gf.spine_mid_dir[i - 1][0] = float(mx);
+            gf.spine_mid_dir[i - 1][1] = float(my);
+            gf.spine_mid_dir[i - 1][2] = float(dir[i].x);
+            gf.spine_mid_dir[i - 1][3] = float(dir[i].y);
+            gf.seg_r[i - 1][0] = float(sr);
+            gf.seg_r[i - 1][1] = float(sr * sr);
+            expand(mx, my, sr, sr);
+        }
+
+        // Eyes
+        double ex0 = spine[4].x + (-dir[4].y) * (L * .059 * -1.0);
+        double ey0 = spine[4].y + (dir[4].x) * (L * .059 * -1.0);
+        double ex1 = spine[4].x + (-dir[4].y) * (L * .059 * 1.0);
+        double ey1 = spine[4].y + (dir[4].x) * (L * .059 * 1.0);
+        gf.eyes[0] = int(ex0 / pond.cw);
+        gf.eyes[1] = int(ey0 / pond.ch);
+        gf.eyes[2] = int(ex1 / pond.cw);
+        gf.eyes[3] = int(ey1 / pond.ch);
+        expand(ex0, ey0, pond.cw, pond.ch);
+        expand(ex1, ey1, pond.cw, pond.ch);
+
+        gf.bbox[0] = std::max(0, int(bx0 / pond.cw) - 1);
+        gf.bbox[1] = std::max(0, int(by0 / pond.ch) - 1);
+        gf.bbox[2] = std::min(pond.cols - 1, int(bx1 / pond.cw) + 1);
+        gf.bbox[3] = std::min(pond.rows - 1, int(by1 / pond.ch) + 1);
+    }
+}
+
 struct VkBuf {
     VkBuffer buf = VK_NULL_HANDLE;
     VkDeviceMemory mem = VK_NULL_HANDLE;
@@ -880,14 +1017,7 @@ struct VkOutput {
         if (weather || weather_uploaded || !pal_uploaded || std::memcmp(uploaded_pal.data(), colors, 18 * 4) != 0) {
             bool water_changed = !cmds_recorded || (uploaded_pal[0] != colors[0]);
             std::memcpy(uploaded_pal.data(), colors, 18 * 4);
-            pond.resolveLilies();
-            auto *lgrid = static_cast<uint32_t *>(lily_buf.mapped);
-            std::memset(lgrid, 0, size_t(pond.cols) * size_t(pond.rows) * sizeof(uint32_t));
-            pond.weather.draw(t, pond.cols, pond.rows, colors, [&](int idx, Cell cell) {
-                lgrid[idx] = 0x80000000u | (uint32_t(cell.ch) << 24u) | cell.rgb;
-            });
-            for (const auto &lc : pond.lily_cells)
-                lgrid[lc.idx] = (uint32_t(uint8_t(lc.cell.ch)) << 24u) | lc.cell.rgb;
+            fill_lily_grid(static_cast<uint32_t *>(lily_buf.mapped), t, colors, pond);
             pal_uploaded = true;
             weather_uploaded = weather;
             if (water_changed)
@@ -904,129 +1034,7 @@ struct VkOutput {
         if (ar != VK_SUCCESS && ar != VK_SUBOPTIMAL_KHR)
             return false;
 
-        auto *f = static_cast<GpuFrame *>(frame_buf.mapped);
-        f->w = pond.w;
-        f->h = pond.h;
-        f->cw = pond.cw;
-        f->ch = pond.ch;
-        f->cols = pond.cols;
-        f->rows = pond.rows;
-        f->unit = float(pond.unit);
-        f->t = float(t);
-        std::memcpy(f->pal, colors, 18 * sizeof(uint32_t));
-        if (pond.effects)
-            f->pal[Glint] = pond.ringColor(colors);
-
-        auto fract_d = [](double x) { return x - std::floor(x); };
-        for (int i = 0; i < 31; i++) {
-            const auto &wc = pond.waves[i];
-            f->wave_data[i][0] = float(pond.w * fract_d(wc.x0 + t * wc.vx));
-            f->wave_data[i][1] = float(wc.y);
-            f->wave_data[i][2] = float(wc.span);
-            f->wave_data[i][3] = float(t * .52 + wc.phase0);
-        }
-        f->ring_count = pond.waterRingCount();
-        for (int i = 0; i < f->ring_count; i++) {
-            auto ring = pond.waterRing(i, t);
-            f->ring_data[i][0] = float(ring.centre.x);
-            f->ring_data[i][1] = float(ring.centre.y);
-            f->ring_data[i][2] = float(ring.radius);
-            f->ring_data[i][3] = float(ring.light);
-        }
-
-        for (int fi = 0; fi < 3; fi++) {
-            int id = 2 - fi;
-            double L = sizes[id] * pond.unit;
-            double beat = pond.tailBeat(id, t);
-            double depth = .91 + .085 * std::sin(t * .66 + id * 2.);
-            constexpr int count = PondT::spine_count;
-            Vec spine[count + 1], dir[count + 1];
-            pond.template buildSpine<true>(id, t, beat, L, spine, dir);
-
-            GpuFish &gf = f->fishes[fi];
-            gf.L = float(L);
-            gf.inv_L = float(1.0 / L);
-            gf.depth = float(depth);
-            gf.seg_half = float(L * .379 / count);
-            gf.id = id;
-
-            // Fins (4 pectoral/pelvic + 1 tail)
-            uint32_t fin_col = (id == 1) ? 14u : 15u; // Honey : Fin
-            int fin_idx = 0;
-            double bx0 = 1e9, by0 = 1e9, bx1 = -1e9, by1 = -1e9;
-            auto expand = [&](double x, double y, double rx, double ry) {
-                bx0 = std::min(bx0, x - rx);
-                bx1 = std::max(bx1, x + rx);
-                by0 = std::min(by0, y - ry);
-                by1 = std::max(by1, y + ry);
-            };
-            auto set_fin = [&](double rx, double ry, double ax, double ay, double len, double wid,
-                               double sweep, double bend, double light, bool tail) {
-                GpuFin &fn = gf.fins[fin_idx++];
-                fn.root[0] = float(rx);
-                fn.root[1] = float(ry);
-                fn.axis[0] = float(ax);
-                fn.axis[1] = float(ay);
-                fn.len = float(len);
-                fn.inv_len = float(1.0 / len);
-                fn.width = float(wid);
-                fn.inv_width = float(1.0 / wid);
-                fn.sweep = float(sweep);
-                fn.bend = float(bend);
-                fn.light = float(light);
-                fn.color_idx = fin_col;
-                fn.is_tail = tail ? 1u : 0u;
-                expand(rx + ax * (len * .5), ry + ay * (len * .5), len, len);
-            };
-            for (double side : {-1., 1.}) {
-                for (int k : {12, 25}) {
-                    double fk = (k == 12) ? 1.0 : .66;
-                    double nx = -dir[k].y * side, ny = dir[k].x * side;
-                    double rx = spine[k].x + nx * (L * .064 * fk);
-                    double ry = spine[k].y + ny * (L * .064 * fk);
-                    double ang = .79 + .19 * std::sin(beat + side * .6 + k * .4);
-                    double cs = std::cos(ang), sn = std::sin(ang);
-                    set_fin(rx, ry, dir[k].x * cs + nx * sn, dir[k].y * cs + ny * sn, L * .154 * fk,
-                            L * .048 * fk, -.24 * side, -.69 * side, .71 * depth, false);
-                }
-            }
-            set_fin(spine[count].x - dir[count].x * (L * .012), spine[count].y - dir[count].y * (L * .012),
-                    dir[count].x, dir[count].y, L * .265, L * .098, .48 * std::sin(beat - 5.6),
-                    1.02 * std::sin(beat - 7.4), .93 * depth, true);
-
-            double radius = .118 * L;
-            double half_seg = L * .379 / count;
-            for (int i = 1; i <= count; i++) {
-                double mx = (spine[i].x + spine[i - 1].x) * .5;
-                double my = (spine[i].y + spine[i - 1].y) * .5;
-                double sr = std::min(radius, L * PondT::lut().seg_max_half[i] * 1.12 + half_seg +
-                                                 std::max(pond.cw, pond.ch));
-                gf.spine_mid_dir[i - 1][0] = float(mx);
-                gf.spine_mid_dir[i - 1][1] = float(my);
-                gf.spine_mid_dir[i - 1][2] = float(dir[i].x);
-                gf.spine_mid_dir[i - 1][3] = float(dir[i].y);
-                gf.seg_r[i - 1][0] = float(sr);
-                gf.seg_r[i - 1][1] = float(sr * sr);
-                expand(mx, my, sr, sr);
-            }
-
-            // Eyes
-            double ex0 = spine[4].x + (-dir[4].y) * (L * .059 * -1.0);
-            double ey0 = spine[4].y + (dir[4].x) * (L * .059 * -1.0);
-            double ex1 = spine[4].x + (-dir[4].y) * (L * .059 * 1.0);
-            double ey1 = spine[4].y + (dir[4].x) * (L * .059 * 1.0);
-            gf.eyes[0] = int(ex0 / pond.cw);
-            gf.eyes[1] = int(ey0 / pond.ch);
-            gf.eyes[2] = int(ex1 / pond.cw);
-            gf.eyes[3] = int(ey1 / pond.ch);
-            expand(ex0, ey0, pond.cw, pond.ch);
-            expand(ex1, ey1, pond.cw, pond.ch);
-
-            gf.bbox[0] = std::max(0, int(bx0 / pond.cw) - 1);
-            gf.bbox[1] = std::max(0, int(by0 / pond.ch) - 1);
-            gf.bbox[2] = std::min(pond.cols - 1, int(bx1 / pond.cw) + 1);
-            gf.bbox[3] = std::min(pond.rows - 1, int(by1 / pond.ch) + 1);
-        }
+        fill_gpu_frame(*static_cast<GpuFrame *>(frame_buf.mapped), t, colors, pond);
 
         vkResetFences(ctx->device, 1, &in_flight);
         VkCommandBuffer c = draw_cmds[img_idx];

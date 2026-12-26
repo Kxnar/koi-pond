@@ -1,0 +1,10 @@
+[colors]
+bg = "#101820"
+fg = "#e0e8f0"
+fg_muted = "#8090a0"
+cyan = "#40a0b0"
+green = "#408050"
+green_bright = "#60b070"
+magenta = "#b070c0"
+accent = "#e05040"
+accent_bright = "#f0c050"
