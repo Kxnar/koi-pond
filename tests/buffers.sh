@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Show the same moments through shared memory and through buffers which the
 # compositor reads directly, and compare the screens. Needs a GPU, so it does
-# not run in CI. Run it with `make test-gpu`.
+# not run in CI. Run it with `make test-gpu`, also to try a GPU which is not on
+# the list in src/dmabuf.cpp.
 set -euo pipefail
 skip() { echo "Skipped: $1"; exit 0; }
 type sway grim >/dev/null 2>&1 || skip 'needs Sway and grim'

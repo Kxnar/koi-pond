@@ -138,7 +138,7 @@ struct App {
     wl_compositor *compositor = nullptr;
     wl_shm *shm = nullptr;
     zwp_linux_dmabuf_v1 *dmabuf = nullptr;
-    bool direct_buffers = false;
+    bool linear_format = false, known_gpu = false, direct_buffers = false;
     zwlr_layer_shell_v1 *layer_shell = nullptr;
     zxdg_output_manager_v1 *xdg_out_mgr = nullptr;
     hyprland_lock_notifier_v1 *lock_notifier = nullptr;

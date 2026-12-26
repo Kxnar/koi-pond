@@ -9,23 +9,61 @@
 #include <linux/dma-buf.h>
 #include <linux/udmabuf.h>
 #include <sys/ioctl.h>
+#include <sys/sysmacros.h>
 
 namespace koi {
 constexpr uint32_t xrgb8888 = 0x34325258; // DRM_FORMAT_XRGB8888, "XR24"
 
+// wlroots accepts any buffer, and aborts if its GPU then turns out not to be
+// able to read it. A wallpaper must not do that to a desktop, so other drivers
+// have to be asked for with KOI_BUFFERS=direct until `make test-gpu` has been
+// tried on them.
+static bool tested_driver(dev_t gpu) {
+    char link[64], driver[256];
+    snprintf(link, sizeof link, "/sys/dev/char/%u:%u/device/driver", major(gpu), minor(gpu));
+    ssize_t n = readlink(link, driver, sizeof driver);
+    std::string path(driver, size_t(std::max<ssize_t>(n, 0)));
+    return path.substr(path.rfind('/') + 1) == "amdgpu";
+}
+
 void App::bind_dmabuf(uint32_t name, uint32_t version) {
-    // Version 3 lists formats one at a time. Later ones need a shared table.
-    if (version < 3 || get_env("KOI_BUFFERS") == "shm" || access("/dev/udmabuf", R_OK | W_OK) != 0)
+    // Version 4 is the first to say which GPU the compositor uses.
+    if (version < 4 || get_env("KOI_BUFFERS") == "shm" || access("/dev/udmabuf", R_OK | W_OK) != 0)
         return;
     dmabuf = static_cast<zwp_linux_dmabuf_v1 *>(
-        wl_registry_bind(registry, name, &zwp_linux_dmabuf_v1_interface, 3));
-    static const zwp_linux_dmabuf_v1_listener listener = {
-        [](void *, zwp_linux_dmabuf_v1 *, uint32_t) {},
-        [](void *data, zwp_linux_dmabuf_v1 *, uint32_t format, uint32_t high, uint32_t low) {
-            if (format == xrgb8888 && high == 0 && low == 0) // Plain rows of pixels.
-                static_cast<App *>(data)->direct_buffers = true;
-        }};
-    zwp_linux_dmabuf_v1_add_listener(dmabuf, &listener, this);
+        wl_registry_bind(registry, name, &zwp_linux_dmabuf_v1_interface, 4));
+    static const zwp_linux_dmabuf_feedback_v1_listener listener = {
+        [](void *data, zwp_linux_dmabuf_feedback_v1 *feedback) { // Everything has been sent.
+            auto *app = static_cast<App *>(data);
+            app->direct_buffers = app->linear_format && app->known_gpu;
+            zwp_linux_dmabuf_feedback_v1_destroy(feedback);
+        },
+        [](void *data, zwp_linux_dmabuf_feedback_v1 *, int fd, uint32_t size) {
+            struct Entry {
+                uint32_t format, unused;
+                uint64_t modifier;
+            };
+            void *table = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
+            close(fd);
+            if (table == MAP_FAILED)
+                return;
+            auto *entry = static_cast<const Entry *>(table);
+            for (size_t i = 0; i < size / sizeof(Entry); i++) // Zero means plain rows of pixels.
+                if (entry[i].format == xrgb8888 && entry[i].modifier == 0)
+                    static_cast<App *>(data)->linear_format = true;
+            munmap(table, size);
+        },
+        [](void *data, zwp_linux_dmabuf_feedback_v1 *, wl_array *device) {
+            dev_t gpu = 0;
+            if (device->size == sizeof gpu)
+                std::memcpy(&gpu, device->data, sizeof gpu);
+            static_cast<App *>(data)->known_gpu = get_env("KOI_BUFFERS") == "direct" || tested_driver(gpu);
+        },
+        [](void *, zwp_linux_dmabuf_feedback_v1 *) {},
+        [](void *, zwp_linux_dmabuf_feedback_v1 *, wl_array *) {},
+        [](void *, zwp_linux_dmabuf_feedback_v1 *, wl_array *) {},
+        [](void *, zwp_linux_dmabuf_feedback_v1 *, uint32_t) {}};
+    zwp_linux_dmabuf_feedback_v1_add_listener(zwp_linux_dmabuf_v1_get_default_feedback(dmabuf), &listener, this);
 }
 
 // Wrap the memory and offer it to the compositor. Either may refuse.
