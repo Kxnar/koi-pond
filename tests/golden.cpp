@@ -426,6 +426,50 @@ static bool run_reference_suite(bool exhaustive) {
             cases++;
         }
 
+        // Overlapping steered fish (exercises fish 2 -> 1 -> 0 draw z-order).
+        {
+            koi::Pond live_ov(960, 540);
+            koi_ref::Pond ref_ov(960, 540);
+            koi::EffectFrame ov{};
+            // Fish 1 swims left across (480, 270); fish 2 swims up across (480, 270);
+            // fish 0 overlaps fish 1's tail to exercise both 2->1 and 1->0 ordering.
+            const koi::Vec heads[3] = {{560.0, 210.0}, {410.0, 270.0}, {480.0, 200.0}};
+            const koi::Vec backs[3] = {{0.0, 1.0}, {1.0, 0.0}, {0.0, 1.0}};
+            for (int f = 0; f < 3; f++) {
+                ov.fish[f].active = true;
+                ov.fish[f].head = heads[f];
+                ov.fish[f].phase = 0.5 * f;
+                for (int s = 0; s < koi::segments; s++)
+                    ov.fish[f].back[s] = backs[f];
+            }
+            auto rov = to_ref_effects(ov);
+            live_ov.effects = &ov;
+            ref_ov.effects = &rov;
+            if (!compare_cells_and_pixels(live_ov, ref_ov, 3.0, kPalRef, "fx_overlap", true))
+                return false;
+            cases++;
+        }
+
+        // Fixed-point snow palette (Water == 0x487bb6, Wave == frost(pal)) switching
+        // Clear -> Snow on the same Pond ensures resolveLilies() checks snow state.
+        {
+            uint32_t snow_fixed[koi::Eye + 1];
+            std::memcpy(snow_fixed, kPalRef, sizeof snow_fixed);
+            snow_fixed[koi::Water] = 0x487bb6;
+            snow_fixed[koi::Wave] = koi::Weather::frost(snow_fixed);
+            koi::Pond live_sp(640, 360);
+            koi_ref::Pond ref_sp(640, 360);
+            live_sp.weather = {koi::Weather::Clear, 1.0};
+            ref_sp.weather = {koi_ref::Weather::Clear, 1.0};
+            if (!compare_cells_and_pixels(live_sp, ref_sp, 1.0, snow_fixed, "snow_cache_clear", false))
+                return false;
+            live_sp.weather = {koi::Weather::Snow, 1.0};
+            ref_sp.weather = {koi_ref::Weather::Snow, 1.0};
+            if (!compare_cells_and_pixels(live_sp, ref_sp, 1.0, snow_fixed, "snow_cache_snow", false))
+                return false;
+            cases += 2;
+        }
+
         // Fixed terminal cell size (6x12), 80x24 cells.
         koi::Pond live_term(80 * 6, 24 * 12, true, true, {6, 12});
         koi_ref::Pond ref_term(80 * 6, 24 * 12, true, true, {6, 12});
