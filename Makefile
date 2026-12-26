@@ -117,17 +117,22 @@ clean:
 
 .PHONY: all clean
 
+build/test-fuzz_replay: tests/fuzz_replay.cpp build/config.o | build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -MF $@.d $< build/config.o -o $@ -ldl
+
 build/test-%: tests/%.cpp | build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -MF $@.d $< -o $@ -ldl
 
 -include $(wildcard build/*.d)
 
 .PHONY: test
-test: build/test-effects build/test-music build/test-weather build/test-damage libpond.so
+test: build/test-effects build/test-music build/test-weather build/test-damage build/test-golden build/test-fuzz_replay libpond.so
 	./build/test-effects
 	./build/test-music
 	./build/test-weather
 	./build/test-damage
+	./build/test-golden
+	./build/test-fuzz_replay
 	PYTHONPATH=python python3 -B tests/config.py
 	XDG_CONFIG_HOME="$(CURDIR)/build/test-config" python3 tests/terminal.py ./python/terminal.py
 
