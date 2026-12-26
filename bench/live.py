@@ -165,8 +165,22 @@ class Wallpaper:
     def buffers(self):
         """Which kind of buffer the wallpaper really uses. It may have fallen back to another."""
         maps = common.read(f'/proc/{self.pid}/maps', '')
-        kind = next((kind for mark, kind in (('libvulkan.so', 'vulkan'), ('/dmabuf', 'dmabuf'), ('memfd:', 'shm'))
-                     if mark in maps), 'unknown')
+        if 'libvulkan.so' in maps:
+            kind = 'vulkan'
+        else:
+            has_dmabuf = '/dmabuf' in maps
+            if not has_dmabuf:
+                try:
+                    for fd in Path(f'/proc/{self.pid}/fd').iterdir():
+                        try:
+                            if 'dmabuf' in os.readlink(fd):
+                                has_dmabuf = True
+                                break
+                        except OSError:
+                            pass
+                except OSError:
+                    pass
+            kind = 'dmabuf' if has_dmabuf else ('shm' if 'memfd:' in maps else 'unknown')
         if (self.variant.env.get('KOI_RENDERER') == 'vulkan') != (kind == 'vulkan'):
             sys.exit(f'{self.variant.name} is drawing through {kind} buffers')
         return kind
