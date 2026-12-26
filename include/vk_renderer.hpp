@@ -54,8 +54,9 @@ struct GpuFrame {
 static_assert(sizeof(GpuFrame) == 5408 + 16 * EffectFrame::capacity, "GpuFrame std430 size mismatch");
 
 struct BlitPushConstants {
-    int32_t cw, ch, cols;
+    int32_t cw, ch, width, height;
     uint32_t water_rgb;
+    int32_t cols;
 };
 
 template <class PondT>
@@ -218,7 +219,28 @@ struct VkBuf {
     }
 };
 
+inline bool supports_extensions(VkPhysicalDevice device, const char *const *names, size_t count) {
+    auto enumerate = [&](uint32_t *n, VkExtensionProperties *p) {
+        return device ? vkEnumerateDeviceExtensionProperties(device, nullptr, n, p)
+                      : vkEnumerateInstanceExtensionProperties(nullptr, n, p);
+    };
+    uint32_t n = 0;
+    if (enumerate(&n, nullptr) != VK_SUCCESS || !n)
+        return false;
+    std::vector<VkExtensionProperties> props(n);
+    if (enumerate(&n, props.data()) != VK_SUCCESS)
+        return false;
+    for (size_t i = 0; i < count; ++i)
+        if (std::none_of(props.begin(), props.end(), [&](const auto &p) {
+                return std::strcmp(p.extensionName, names[i]) == 0;
+            }))
+            return false;
+    return true;
+}
+
 struct VkContext {
+    GetSurfaceCaps2 mode_caps = nullptr;
+    bool device_lost = false;
     VkInstance instance = VK_NULL_HANDLE;
     VkPhysicalDevice phys = VK_NULL_HANDLE;
     VkDevice device = VK_NULL_HANDLE;
@@ -268,11 +290,14 @@ struct VkContext {
         app_info.pApplicationName = "koi-pond";
         app_info.apiVersion = VK_MAKE_VERSION(1, 0, 0);
 
-        const char *inst_exts[] = {"VK_KHR_surface", "VK_KHR_wayland_surface"};
+        const char *inst_exts[] = {"VK_KHR_surface", "VK_KHR_wayland_surface",
+                                   "VK_KHR_get_physical_device_properties2",
+                                   "VK_KHR_get_surface_capabilities2", "VK_KHR_surface_maintenance1"};
+        bool maintenance = supports_extensions(nullptr, inst_exts + 2, 3);
         VkInstanceCreateInfo ici{};
         ici.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
         ici.pApplicationInfo = &app_info;
-        ici.enabledExtensionCount = 2;
+        ici.enabledExtensionCount = maintenance ? 5 : 2;
         ici.ppEnabledExtensionNames = inst_exts;
 
         if (vkCreateInstance(&ici, nullptr, &instance) != VK_SUCCESS)
@@ -329,12 +354,25 @@ struct VkContext {
         qci.queueCount = 1;
         qci.pQueuePriorities = &prio;
 
-        const char *dev_exts[] = {"VK_KHR_swapchain"};
+        const char *dev_exts[] = {"VK_KHR_swapchain", "VK_KHR_swapchain_maintenance1"};
+        VkPhysicalDeviceSwapchainMaintenance1FeaturesKHR feature{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_KHR, nullptr, VK_FALSE};
+        if (maintenance && supports_extensions(phys, dev_exts + 1, 1)) {
+            auto features = reinterpret_cast<GetFeatures2>(
+                vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceFeatures2KHR"));
+            VkPhysicalDeviceFeatures2KHR info{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2_KHR, &feature, {}};
+            if (features)
+                features(phys, &info);
+            if (feature.swapchainMaintenance1)
+                mode_caps = reinterpret_cast<GetSurfaceCaps2>(
+                    vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceSurfaceCapabilities2KHR"));
+        }
         VkDeviceCreateInfo dci{};
         dci.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
         dci.queueCreateInfoCount = 1;
         dci.pQueueCreateInfos = &qci;
-        dci.enabledExtensionCount = 1;
+        dci.pNext = mode_caps ? &feature : nullptr;
+        dci.enabledExtensionCount = mode_caps ? 2 : 1;
         dci.ppEnabledExtensionNames = dev_exts;
 
         if (vkCreateDevice(phys, &dci, nullptr, &device) != VK_SUCCESS) {
@@ -388,7 +426,7 @@ struct VkContext {
         blit_binds[0].binding = 0;
         blit_binds[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         blit_binds[0].descriptorCount = 1;
-        blit_binds[0].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+        blit_binds[0].stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
         blit_binds[1].binding = 1;
         blit_binds[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         blit_binds[1].descriptorCount = 1;
@@ -411,7 +449,8 @@ struct VkContext {
             return false;
         }
 
-        VkPushConstantRange pcr{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(BlitPushConstants)};
+        VkPushConstantRange pcr{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                                sizeof(BlitPushConstants)};
         VkPipelineLayoutCreateInfo bpl{};
         bpl.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
         bpl.setLayoutCount = 1;
@@ -435,6 +474,9 @@ struct VkContext {
             destroy();
             return false;
         }
+
+        vkDestroyShaderModule(device, comp_mod, nullptr);
+        comp_mod = VK_NULL_HANDLE;
 
         VkSamplerCreateInfo sci{};
         sci.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
@@ -519,6 +561,8 @@ struct VkContext {
         }
         if (instance)
             vkDestroyInstance(instance, nullptr);
+        mode_caps = nullptr;
+        device_lost = false;
         instance = VK_NULL_HANDLE;
         phys = VK_NULL_HANDLE;
         device = VK_NULL_HANDLE;
@@ -559,10 +603,9 @@ struct VkOutput {
     VkDescriptorSet comp_ds = VK_NULL_HANDLE;
     VkDescriptorSet blit_ds = VK_NULL_HANDLE;
 
-    VkCommandBuffer upload_cmd = VK_NULL_HANDLE;
     std::vector<VkCommandBuffer> draw_cmds;
     VkSemaphore img_avail = VK_NULL_HANDLE;
-    VkSemaphore render_done = VK_NULL_HANDLE;
+    std::vector<VkSemaphore> render_done;
     VkFence in_flight = VK_NULL_HANDLE;
 
     std::array<uint32_t, 18> uploaded_pal{};
@@ -573,6 +616,8 @@ struct VkOutput {
     template <class PondT>
     bool init(VkContext *c, wl_display *dpy, wl_surface *wl_surf, int w, int h, PondT &pond) {
         destroy();
+        if (!c || !c->device || c->device_lost || w <= 0 || h <= 0)
+            return false;
         ctx = c;
         width = w;
         height = h;
@@ -592,7 +637,10 @@ struct VkOutput {
         }
 
         VkSurfaceCapabilitiesKHR caps{};
-        vkGetPhysicalDeviceSurfaceCapabilitiesKHR(ctx->phys, surface, &caps);
+        if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(ctx->phys, surface, &caps) != VK_SUCCESS) {
+            destroy();
+            return false;
+        }
         uint32_t fmt_count = 0;
         vkGetPhysicalDeviceSurfaceFormatsKHR(ctx->phys, surface, &fmt_count, nullptr);
         std::vector<VkSurfaceFormatKHR> fmts(fmt_count);
@@ -620,12 +668,46 @@ struct VkOutput {
                 present_mode = VK_PRESENT_MODE_MAILBOX_KHR;
         }
 
+        // General limits must accommodate mailbox too. Ask only for the mode we use.
+        VkSwapchainPresentModesCreateInfoKHR modes{VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_MODES_CREATE_INFO_KHR,
+                                                    nullptr, 1, &present_mode};
+        bool mode_specific = false;
+        if (ctx->mode_caps) {
+            VkSurfacePresentModeKHR mode{VK_STRUCTURE_TYPE_SURFACE_PRESENT_MODE_KHR, nullptr, present_mode};
+            VkPhysicalDeviceSurfaceInfo2KHR info{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SURFACE_INFO_2_KHR,
+                                                 &mode, surface};
+            VkSurfaceCapabilities2KHR result{VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_2_KHR, nullptr, {}};
+            if (ctx->mode_caps(ctx->phys, &info, &result) == VK_SUCCESS &&
+                result.surfaceCapabilities.minImageCount < caps.minImageCount) {
+                mode_specific = true;
+                caps = result.surfaceCapabilities;
+            }
+        }
         uint32_t img_count = std::max(caps.minImageCount, 2u);
         if (caps.maxImageCount > 0 && img_count > caps.maxImageCount)
             img_count = caps.maxImageCount;
 
+        if (caps.maxImageExtent.width > 0 &&
+            (uint32_t(w) < caps.minImageExtent.width || uint32_t(w) > caps.maxImageExtent.width ||
+             uint32_t(h) < caps.minImageExtent.height || uint32_t(h) > caps.maxImageExtent.height)) {
+            destroy();
+            return false;
+        }
+        VkFlags alpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+        if (caps.supportedCompositeAlpha && !(caps.supportedCompositeAlpha & alpha)) {
+            for (VkFlags a : {VkFlags(VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR),
+                              VkFlags(VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR),
+                              VkFlags(VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR)}) {
+                if (caps.supportedCompositeAlpha & a) {
+                    alpha = a;
+                    break;
+                }
+            }
+        }
+
         VkSwapchainCreateInfoKHR sc{};
         sc.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
+        sc.pNext = mode_specific ? &modes : nullptr;
         sc.surface = surface;
         sc.minImageCount = img_count;
         sc.imageFormat = format;
@@ -635,7 +717,7 @@ struct VkOutput {
         sc.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         sc.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
         sc.preTransform = caps.currentTransform;
-        sc.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+        sc.compositeAlpha = alpha;
         sc.presentMode = present_mode;
         sc.clipped = VK_TRUE;
         if (vkCreateSwapchainKHR(ctx->device, &sc, nullptr, &swapchain) != VK_SUCCESS) {
@@ -644,15 +726,21 @@ struct VkOutput {
         }
 
         uint32_t sc_count = 0;
-        vkGetSwapchainImagesKHR(ctx->device, swapchain, &sc_count, nullptr);
+        if (vkGetSwapchainImagesKHR(ctx->device, swapchain, &sc_count, nullptr) != VK_SUCCESS || !sc_count) {
+            destroy();
+            return false;
+        }
         swap_images.resize(sc_count);
-        vkGetSwapchainImagesKHR(ctx->device, swapchain, &sc_count, swap_images.data());
+        if (vkGetSwapchainImagesKHR(ctx->device, swapchain, &sc_count, swap_images.data()) != VK_SUCCESS) {
+            destroy();
+            return false;
+        }
 
-        // Render pass
+        // Render pass: clear to water and rasterize only cells that hold a glyph.
         VkAttachmentDescription att{};
         att.format = format;
         att.samples = VK_SAMPLE_COUNT_1_BIT;
-        att.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        att.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         att.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         att.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
@@ -700,7 +788,7 @@ struct VkOutput {
         vi.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
         VkPipelineInputAssemblyStateCreateInfo ia{};
         ia.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-        ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
         VkPipelineViewportStateCreateInfo vp{};
         vp.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
         vp.viewportCount = 1;
@@ -789,24 +877,32 @@ struct VkOutput {
             return false;
         }
 
-        // Command buffers (1 upload + 1 pre-recorded per swapchain image) & sync
-        std::vector<VkCommandBuffer> all_cmds(sc_count + 1, VK_NULL_HANDLE);
+        // Reuse the first draw buffer for the one-time atlas upload.
+        draw_cmds.resize(sc_count);
         VkCommandBufferAllocateInfo cbai{};
         cbai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
         cbai.commandPool = ctx->cmd_pool;
         cbai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        cbai.commandBufferCount = sc_count + 1;
-        if (vkAllocateCommandBuffers(ctx->device, &cbai, all_cmds.data()) != VK_SUCCESS) {
+        cbai.commandBufferCount = sc_count;
+        if (vkAllocateCommandBuffers(ctx->device, &cbai, draw_cmds.data()) != VK_SUCCESS) {
+            draw_cmds.clear();
             destroy();
             return false;
         }
-        upload_cmd = all_cmds[0];
-        draw_cmds.assign(all_cmds.begin() + 1, all_cmds.end());
+        VkCommandBuffer upload_cmd = draw_cmds.front();
         VkSemaphoreCreateInfo smi{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, nullptr, 0};
         VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, nullptr,
                               VK_FENCE_CREATE_SIGNALED_BIT};
+        // The submit fence does not cover the presentation wait. Reacquiring
+        // an image guarantees the previous present of that image is finished.
+        render_done.assign(sc_count, VK_NULL_HANDLE);
+        for (auto &done : render_done) {
+            if (vkCreateSemaphore(ctx->device, &smi, nullptr, &done) != VK_SUCCESS) {
+                destroy();
+                return false;
+            }
+        }
         if (vkCreateSemaphore(ctx->device, &smi, nullptr, &img_avail) != VK_SUCCESS ||
-            vkCreateSemaphore(ctx->device, &smi, nullptr, &render_done) != VK_SUCCESS ||
             vkCreateFence(ctx->device, &fci, nullptr, &in_flight) != VK_SUCCESS) {
             destroy();
             return false;
@@ -877,7 +973,11 @@ struct VkOutput {
         // One-time copy staging -> atlas_img
         VkCommandBufferBeginInfo cbbi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr,
                                       VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
-        vkBeginCommandBuffer(upload_cmd, &cbbi);
+        if (vkBeginCommandBuffer(upload_cmd, &cbbi) != VK_SUCCESS) {
+            staging.destroy(ctx->device);
+            destroy();
+            return false;
+        }
         VkImageMemoryBarrier b1{};
         b1.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
         b1.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -902,11 +1002,16 @@ struct VkOutput {
         vkCmdPipelineBarrier(upload_cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
                              VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1,
                              &b2);
-        vkEndCommandBuffer(upload_cmd);
         VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr, 0, nullptr, nullptr, 1, &upload_cmd,
                         0, nullptr};
-        vkQueueSubmit(ctx->queue, 1, &si, VK_NULL_HANDLE);
-        vkQueueWaitIdle(ctx->queue);
+        if (vkEndCommandBuffer(upload_cmd) != VK_SUCCESS ||
+            vkQueueSubmit(ctx->queue, 1, &si, VK_NULL_HANDLE) != VK_SUCCESS ||
+            vkQueueWaitIdle(ctx->queue) != VK_SUCCESS) {
+            vkDeviceWaitIdle(ctx->device);
+            staging.destroy(ctx->device);
+            destroy();
+            return false;
+        }
         staging.destroy(ctx->device);
 
         // Descriptor pool & sets
@@ -954,13 +1059,13 @@ struct VkOutput {
     }
 
     template <class PondT>
-    void record_draw_cmds(const PondT &pond, uint32_t water_rgb) {
+    bool record_draw_cmds(const PondT &pond, uint32_t water_rgb) {
         for (size_t i = 0; i < draw_cmds.size(); i++) {
             VkCommandBuffer c = draw_cmds[i];
-            vkResetCommandBuffer(c, 0);
             VkCommandBufferBeginInfo cbbi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, 0,
                                           nullptr};
-            vkBeginCommandBuffer(c, &cbbi);
+            if (vkResetCommandBuffer(c, 0) != VK_SUCCESS || vkBeginCommandBuffer(c, &cbbi) != VK_SUCCESS)
+                return false;
 
             vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, ctx->comp_pipeline);
             vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_COMPUTE, ctx->comp_layout, 0, 1,
@@ -977,14 +1082,19 @@ struct VkOutput {
             bmb.offset = 0;
             bmb.size = VK_WHOLE_SIZE;
             vkCmdPipelineBarrier(c, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                                 VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 1, &bmb, 0,
+                                 VK_PIPELINE_STAGE_VERTEX_SHADER_BIT, 0, 0, nullptr, 1, &bmb, 0,
                                  nullptr);
 
+            float clear[4] = {float((water_rgb >> 16) & 255) / 255.f,
+                              float((water_rgb >> 8) & 255) / 255.f,
+                              float(water_rgb & 255) / 255.f, 1.f};
             VkRenderPassBeginInfo rpbi{};
             rpbi.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
             rpbi.renderPass = render_pass;
             rpbi.framebuffer = framebuffers[i];
             rpbi.renderArea = {{0, 0}, {uint32_t(width), uint32_t(height)}};
+            rpbi.clearValueCount = 1;
+            rpbi.pClearValues = clear;
             vkCmdBeginRenderPass(c, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
             vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, blit_pipeline);
             VkViewport vp{0.f, 0.f, float(width), float(height), 0.f, 1.f};
@@ -993,21 +1103,31 @@ struct VkOutput {
             vkCmdSetScissor(c, 0, 1, &sc);
             vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, ctx->blit_layout, 0, 1,
                                     &blit_ds, 0, nullptr);
-            BlitPushConstants pc{pond.cw, pond.ch, pond.cols, water_rgb};
-            vkCmdPushConstants(c, ctx->blit_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
-                               &pc);
-            vkCmdDraw(c, 3, 1, 0, 0);
+            BlitPushConstants pc{pond.cw, pond.ch, width, height, water_rgb, pond.cols};
+            vkCmdPushConstants(c, ctx->blit_layout,
+                               VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                               sizeof(pc), &pc);
+            vkCmdDraw(c, 4, uint32_t(pond.cols * pond.rows), 0, 0);
             vkCmdEndRenderPass(c);
-            vkEndCommandBuffer(c);
+            if (vkEndCommandBuffer(c) != VK_SUCCESS)
+                return false;
         }
         cmds_recorded = true;
+        return true;
     }
 
     template <class PondT>
     bool render(double t, const uint32_t *colors, PondT &pond) {
-        if (!ctx || !swapchain)
+        // A configure can request a still frame before the next animation tick
+        // recreates the swapchain. Its grid and atlas still have the old size.
+        if (!ctx || ctx->device_lost || !swapchain || pond.w != width || pond.h != height)
             return false;
-        vkWaitForFences(ctx->device, 1, &in_flight, VK_TRUE, ~0ULL);
+        VkResult wr = vkWaitForFences(ctx->device, 1, &in_flight, VK_TRUE, ~0ULL);
+        if (wr != VK_SUCCESS) {
+            if (wr == VK_ERROR_DEVICE_LOST)
+                ctx->device_lost = true;
+            return false;
+        }
 
         // Reuse the mapped lily grid. ASCII leaves the high bit free to flag
         // marks on the water, below the fish. Clear it once on switching off.
@@ -1020,8 +1140,8 @@ struct VkOutput {
             fill_lily_grid(static_cast<uint32_t *>(lily_buf.mapped), t, colors, pond);
             pal_uploaded = true;
             weather_uploaded = weather;
-            if (water_changed)
-                record_draw_cmds(pond, colors[0]);
+            if (water_changed && !record_draw_cmds(pond, colors[0]))
+                return false;
         }
 
         uint32_t img_idx = 0;
@@ -1029,6 +1149,10 @@ struct VkOutput {
                                             VK_NULL_HANDLE, &img_idx);
         if (ar == VK_TIMEOUT || ar == VK_NOT_READY)
             return true; // Compositor hasn't released a swapchain image (e.g. locked/hidden)
+        if (ar == VK_ERROR_DEVICE_LOST) {
+            ctx->device_lost = true;
+            return false;
+        }
         if (ar == VK_ERROR_OUT_OF_DATE_KHR)
             return false;
         if (ar != VK_SUCCESS && ar != VK_SUBOPTIMAL_KHR)
@@ -1036,17 +1160,25 @@ struct VkOutput {
 
         fill_gpu_frame(*static_cast<GpuFrame *>(frame_buf.mapped), t, colors, pond);
 
-        vkResetFences(ctx->device, 1, &in_flight);
+        if (vkResetFences(ctx->device, 1, &in_flight) != VK_SUCCESS)
+            return false;
+        VkSemaphore done = render_done[img_idx];
         VkCommandBuffer c = draw_cmds[img_idx];
         VkFlags wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
         VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr, 1, &img_avail, &wait_stage, 1,
-                        &c, 1, &render_done};
-        if (vkQueueSubmit(ctx->queue, 1, &si, in_flight) != VK_SUCCESS)
+                        &c, 1, &done};
+        VkResult sr = vkQueueSubmit(ctx->queue, 1, &si, in_flight);
+        if (sr != VK_SUCCESS) {
+            if (sr == VK_ERROR_DEVICE_LOST)
+                ctx->device_lost = true;
             return false;
+        }
 
-        VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, nullptr, 1, &render_done, 1,
+        VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, nullptr, 1, &done, 1,
                             &swapchain, &img_idx, nullptr};
         VkResult pr = vkQueuePresentKHR(ctx->queue, &pi);
+        if (pr == VK_ERROR_DEVICE_LOST)
+            ctx->device_lost = true;
         return (pr == VK_SUCCESS || pr == VK_SUBOPTIMAL_KHR);
     }
 
@@ -1054,10 +1186,15 @@ struct VkOutput {
         if (!ctx || !ctx->device)
             return;
         vkDeviceWaitIdle(ctx->device);
+        // The command pool outlives output changes and swapchain recreation.
+        if (!draw_cmds.empty())
+            vkFreeCommandBuffers(ctx->device, ctx->cmd_pool, uint32_t(draw_cmds.size()), draw_cmds.data());
         if (in_flight)
             vkDestroyFence(ctx->device, in_flight, nullptr);
-        if (render_done)
-            vkDestroySemaphore(ctx->device, render_done, nullptr);
+        for (auto done : render_done)
+            if (done)
+                vkDestroySemaphore(ctx->device, done, nullptr);
+        render_done.clear();
         if (img_avail)
             vkDestroySemaphore(ctx->device, img_avail, nullptr);
         if (desc_pool)
@@ -1099,9 +1236,8 @@ struct VkOutput {
         atlas_view = VK_NULL_HANDLE;
         desc_pool = VK_NULL_HANDLE;
         comp_ds = blit_ds = VK_NULL_HANDLE;
-        upload_cmd = VK_NULL_HANDLE;
         draw_cmds.clear();
-        img_avail = render_done = VK_NULL_HANDLE;
+        img_avail = VK_NULL_HANDLE;
         in_flight = VK_NULL_HANDLE;
         pal_uploaded = false;
         weather_uploaded = false;
