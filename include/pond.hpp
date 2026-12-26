@@ -775,7 +775,6 @@ struct Pond {
         const float inv_count = 1.0f / count;
         const float inv_L = float(1.0 / L);
         const float fcw = float(cw), fch = float(ch);
-        const float inv_fcw = 1.0f / fcw;
 
         const __m256 v_zero = _mm256_setzero_ps();
         const __m256 v_sign = _mm256_set1_ps(-0.0f);
@@ -809,16 +808,15 @@ struct Pond {
             float mx = float((spine[i].x + spine[i - 1].x) * .5);
             float my = float((spine[i].y + spine[i - 1].y) * .5);
             double seg_r = std::min(radius, L * seg_max_half[i] * 1.12 + half + std::max(cw, ch));
-            float seg_r_f = float(seg_r);
             float seg_r2 = float(seg_r * seg_r);
             int left = std::max(x0, int((mx - seg_r) / cw));
             int right = std::min(x1, int((mx + seg_r) / cw));
             int top = std::max(y0, int((my - seg_r) / ch));
             int bot = std::min(y1, int((my + seg_r) / ch));
             float u_base = float(i) - .5f;
-            float half_adx = half * std::abs(dx);
-            float half_ady = half * std::abs(dy);
 
+            // The vector distance test already rejects cells outside the segment.
+            // Keep the same lanes for every row and avoid a square root per scanline.
             const __m256 v_dx = _mm256_set1_ps(dx);
             const __m256 v_nx = _mm256_set1_ps(nx);
             const __m256 v_seg_r2 = _mm256_set1_ps(seg_r2);
@@ -826,15 +824,6 @@ struct Pond {
 
             for (int y = top; y <= bot; y++) {
                 float py = (y + .5f) * fch - my;
-                float py_rem = std::max(0.f, std::abs(py) - half_ady);
-                if (py_rem > seg_r_f)
-                    continue;
-                float span_x = half_adx + std::sqrt(std::max(0.f, seg_r2 - py_rem * py_rem)) + 1e-2f;
-                int rl = std::max(left, int(std::ceil((mx - span_x) * inv_fcw - .5f)));
-                int rr = std::min(right, int(std::floor((mx + span_x) * inv_fcw - .5f)));
-                if (rl > rr)
-                    continue;
-
                 const __m256 v_py_dy = _mm256_set1_ps(py * dy);
                 const __m256 v_py_ny = _mm256_set1_ps(py * ny);
                 size_t row_off = size_t(y - y0) * size_t(row_stride);
@@ -842,9 +831,9 @@ struct Pond {
                 float *vrow = sv + row_off;
                 float *drow = sd + row_off;
 
-                int rx = rl - x0;
-                int r_end = rr - x0;
-                float px0 = (rl + .5f) * fcw - mx;
+                int rx = left - x0;
+                int r_end = right - x0;
+                float px0 = (left + .5f) * fcw - mx;
                 for (; rx <= r_end; rx += 8, px0 += 8.f * fcw) {
                     __m256 v_px = _mm256_add_ps(_mm256_set1_ps(px0), v_step);
                     __m256 v_along = _mm256_add_ps(_mm256_mul_ps(v_px, v_dx), v_py_dy);
