@@ -22,10 +22,6 @@
 
 namespace {
 
-// Flip to true once multi-buffer damage compares against the last committed
-// frame instead of the target buffer's own older grid (or pass --strict-damage).
-constexpr bool kStrictMultiBufferDamage = false;
-
 constexpr uint32_t kPalRef[koi::Eye + 1] = {
     0x19191b, 0x304849, 0x496464, 0x203024, 0x467042, 0x619459, 0x385c39, 0xb58acb, 0xebddf6,
     0xefbb57, 0xe5ded5, 0xdf4834, 0xa83a29, 0xefb449, 0xc88025, 0xa5a4a2, 0xb9b4ad, 0x100f13};
@@ -430,9 +426,6 @@ static bool run_reference_suite(bool exhaustive) {
 // Deliverable 2b: Wayland damage correctness (compositor screen model + buffer full-redraw check).
 struct DamageSummary {
     int total_frames = 0;
-    int stale_frames = 0;
-    long worst_stale_px = 0;
-    std::string worst_scene;
 };
 
 struct DamageStep {
@@ -447,8 +440,7 @@ struct DamageStep {
 };
 
 static bool run_damage_sequence(const std::string &seq_name, int init_w, int init_h,
-                                const std::vector<DamageStep> &steps, bool strict_screen,
-                                DamageSummary &summary) {
+                                const std::vector<DamageStep> &steps, DamageSummary &summary) {
     int w = init_w, h = init_h;
     auto pond = std::make_unique<koi::Pond>(w, h);
     auto full_pond = std::make_unique<koi::Pond>(w, h);
@@ -549,21 +541,14 @@ static bool run_damage_sequence(const std::string &seq_name, int init_w, int ini
             }
         }
         if (stale > 0) {
-            summary.stale_frames++;
-            if (stale > summary.worst_stale_px) {
-                summary.worst_stale_px = stale;
-                summary.worst_scene = seq_name + "/" + st.label;
-            }
-            if (strict_screen) {
-                int x = int(first_bad % size_t(w)), y = int(first_bad / size_t(w));
-                char buf[240];
-                std::snprintf(buf, sizeof buf,
-                              "step %zu (%s, slot %d): %ld stale screen pixels; first at (%d,%d) cell (%d,%d): "
-                              "expected #%06x screen #%06x",
-                              idx, st.label, b, stale, x, y, x / pond->cw, y / pond->ch,
-                              px[b][first_bad] & 0xffffffu, screen[first_bad] & 0xffffffu);
-                return fail_scene(seq_name + "_screen_" + st.label, st.t, w, h, buf, &px[b], &screen);
-            }
+            int x = int(first_bad % size_t(w)), y = int(first_bad / size_t(w));
+            char buf[240];
+            std::snprintf(buf, sizeof buf,
+                          "step %zu (%s, slot %d): %ld stale screen pixels; first at (%d,%d) cell (%d,%d): "
+                          "expected #%06x screen #%06x",
+                          idx, st.label, b, stale, x, y, x / pond->cw, y / pond->ch,
+                          px[b][first_bad] & 0xffffffu, screen[first_bad] & 0xffffffu);
+            return fail_scene(seq_name + "_screen_" + st.label, st.t, w, h, buf, &px[b], &screen);
         }
     }
     return true;
@@ -633,40 +618,35 @@ static std::vector<DamageStep> build_rich_sequence(const std::vector<int> &slot_
     return steps;
 }
 
-static bool run_damage_suite(bool exhaustive, bool strict_multi) {
+static bool run_damage_suite(bool exhaustive) {
     int anim_frames = exhaustive ? 40 : 12;
 
     // 1. Single buffer: MUST be 100% exact on both buffer and screen!
     DamageSummary single_sum;
     auto single_steps = build_rich_sequence({0}, true, anim_frames);
-    if (!run_damage_sequence("dmg_single", 1920, 1080, single_steps, true, single_sum))
+    if (!run_damage_sequence("dmg_single", 1920, 1080, single_steps, single_sum))
         return false;
     // Also single-buffer on a non-multiple size directly.
     auto odd_single = build_rich_sequence({0}, false, 8);
-    if (!run_damage_sequence("dmg_single_odd", 503, 311, odd_single, true, single_sum))
+    if (!run_damage_sequence("dmg_single_odd", 503, 311, odd_single, single_sum))
         return false;
     std::printf("[PASS] single-buffer damage (%d frames, 0 stale pixels)\n", single_sum.total_frames);
 
     // 2. Two alternating buffers (0, 1, 0, 1, ...)
     DamageSummary multi_sum;
     auto alt_steps = build_rich_sequence({0, 1}, true, anim_frames);
-    if (!run_damage_sequence("dmg_double_alt", 1920, 1080, alt_steps, strict_multi, multi_sum))
+    if (!run_damage_sequence("dmg_double_alt", 1920, 1080, alt_steps, multi_sum))
         return false;
 
     // 3. Irregular alternation (0, 1, 0, 0, 1, 1, 0)
     auto irreg_steps = build_rich_sequence({0, 1, 0, 0, 1, 1, 0}, true, anim_frames);
-    if (!run_damage_sequence("dmg_double_irreg", 1920, 1080, irreg_steps, strict_multi, multi_sum))
+    if (!run_damage_sequence("dmg_double_irreg", 1920, 1080, irreg_steps, multi_sum))
         return false;
 
-    if (multi_sum.stale_frames == 0) {
-        std::printf("[%s] multi-buffer damage (%d frames, buffer exact, 0 stale screen pixels)\n",
-                    strict_multi ? "PASS" : "XPASS", multi_sum.total_frames);
-    } else {
-        std::printf("[XFAIL] multi-buffer screen damage (%d/%d frames had stale pixels, worst %ld px in %s; "
-                    "buffers exact; enable --strict-damage once fixed)\n",
-                    multi_sum.stale_frames, multi_sum.total_frames, multi_sum.worst_stale_px,
-                    multi_sum.worst_scene.c_str());
-    }
+    // Damage is reported against the last frame shown, so the screen stays exact
+    // whichever buffer is drawn.
+    std::printf("[PASS] multi-buffer damage (%d frames, buffer exact, 0 stale screen pixels)\n",
+                multi_sum.total_frames);
     return true;
 }
 
@@ -922,17 +902,13 @@ static bool run_golden_png_suite() {
 int main(int argc, char **argv) {
     bool exhaustive = false;
     bool update_golden = false;
-    bool strict_damage = kStrictMultiBufferDamage;
     for (int i = 1; i < argc; i++) {
         if (std::strcmp(argv[i], "--exhaustive") == 0)
             exhaustive = true;
         else if (std::strcmp(argv[i], "--update-golden") == 0)
             update_golden = true;
-        else if (std::strcmp(argv[i], "--strict-damage") == 0)
-            strict_damage = true;
         else {
-            std::fprintf(stderr, "Usage: %s [--exhaustive] [--update-golden] [--strict-damage]\n",
-                         argv[0]);
+            std::fprintf(stderr, "Usage: %s [--exhaustive] [--update-golden]\n", argv[0]);
             return 2;
         }
     }
@@ -942,7 +918,7 @@ int main(int argc, char **argv) {
 
     if (!run_reference_suite(exhaustive))
         return 1;
-    if (!run_damage_suite(exhaustive, strict_damage))
+    if (!run_damage_suite(exhaustive))
         return 1;
     if (!run_guard_suite())
         return 1;
