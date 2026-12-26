@@ -54,8 +54,9 @@ struct GpuFrame {
 static_assert(sizeof(GpuFrame) == 5408 + 16 * EffectFrame::capacity, "GpuFrame std430 size mismatch");
 
 struct BlitPushConstants {
-    int32_t cw, ch, cols;
+    int32_t cw, ch, width, height;
     uint32_t water_rgb;
+    int32_t cols;
 };
 
 struct VkBuf {
@@ -288,7 +289,7 @@ struct VkContext {
         blit_binds[0].binding = 0;
         blit_binds[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         blit_binds[0].descriptorCount = 1;
-        blit_binds[0].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+        blit_binds[0].stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
         blit_binds[1].binding = 1;
         blit_binds[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         blit_binds[1].descriptorCount = 1;
@@ -311,7 +312,8 @@ struct VkContext {
             return false;
         }
 
-        VkPushConstantRange pcr{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(BlitPushConstants)};
+        VkPushConstantRange pcr{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                                sizeof(BlitPushConstants)};
         VkPipelineLayoutCreateInfo bpl{};
         bpl.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
         bpl.setLayoutCount = 1;
@@ -597,11 +599,11 @@ struct VkOutput {
             return false;
         }
 
-        // Render pass
+        // Render pass: clear to water and rasterize only cells that hold a glyph.
         VkAttachmentDescription att{};
         att.format = format;
         att.samples = VK_SAMPLE_COUNT_1_BIT;
-        att.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        att.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         att.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         att.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
@@ -649,7 +651,7 @@ struct VkOutput {
         vi.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
         VkPipelineInputAssemblyStateCreateInfo ia{};
         ia.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-        ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
         VkPipelineViewportStateCreateInfo vp{};
         vp.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
         vp.viewportCount = 1;
@@ -943,14 +945,19 @@ struct VkOutput {
             bmb.offset = 0;
             bmb.size = VK_WHOLE_SIZE;
             vkCmdPipelineBarrier(c, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                                 VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 1, &bmb, 0,
+                                 VK_PIPELINE_STAGE_VERTEX_SHADER_BIT, 0, 0, nullptr, 1, &bmb, 0,
                                  nullptr);
 
+            float clear[4] = {float((water_rgb >> 16) & 255) / 255.f,
+                              float((water_rgb >> 8) & 255) / 255.f,
+                              float(water_rgb & 255) / 255.f, 1.f};
             VkRenderPassBeginInfo rpbi{};
             rpbi.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
             rpbi.renderPass = render_pass;
             rpbi.framebuffer = framebuffers[i];
             rpbi.renderArea = {{0, 0}, {uint32_t(width), uint32_t(height)}};
+            rpbi.clearValueCount = 1;
+            rpbi.pClearValues = clear;
             vkCmdBeginRenderPass(c, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
             vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, blit_pipeline);
             VkViewport vp{0.f, 0.f, float(width), float(height), 0.f, 1.f};
@@ -959,10 +966,11 @@ struct VkOutput {
             vkCmdSetScissor(c, 0, 1, &sc);
             vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, ctx->blit_layout, 0, 1,
                                     &blit_ds, 0, nullptr);
-            BlitPushConstants pc{pond.cw, pond.ch, pond.cols, water_rgb};
-            vkCmdPushConstants(c, ctx->blit_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
-                               &pc);
-            vkCmdDraw(c, 3, 1, 0, 0);
+            BlitPushConstants pc{pond.cw, pond.ch, width, height, water_rgb, pond.cols};
+            vkCmdPushConstants(c, ctx->blit_layout,
+                               VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                               sizeof(pc), &pc);
+            vkCmdDraw(c, 4, uint32_t(pond.cols * pond.rows), 0, 0);
             vkCmdEndRenderPass(c);
             if (vkEndCommandBuffer(c) != VK_SUCCESS)
                 return false;
