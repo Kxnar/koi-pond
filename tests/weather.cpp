@@ -29,7 +29,31 @@ static void checkLayer(int cols, int rows) {
     }
 }
 
+// Compare successive frames against a fresh scalar pond. Change each wave
+// color separately so a stale blend table cannot pass on both paths.
+static void checkWaves(int w, int h) {
+    Pond pond(w, h);
+    uint32_t palette[Eye + 1];
+    std::copy_n(colors, Eye + 1, palette);
+    constexpr uint32_t pairs[][2] = {{colors[Water], colors[Wave]}, {colors[Water], 0xff0055},
+                                     {0xf0ff01, 0xff0055}, {colors[Water], colors[Wave]}};
+    for (const auto &[water, wave] : pairs) {
+        palette[Water] = water;
+        palette[Wave] = wave;
+        Pond scalar(w, h);
+        for (double t : {0., .5, 16.5, 47.5}) {
+            pond.compose(t, palette);
+            forcePortableDispatch() = true;
+            scalar.compose(t, palette);
+            forcePortableDispatch() = false;
+            assert(pond.grid == scalar.grid);
+        }
+    }
+}
+
 int main() {
+    checkWaves(1919, 1079);
+    checkWaves(503, 311);
     checkLayer(275, 90);
     checkLayer(155, 160);
     Pond pond(1920, 1080);
