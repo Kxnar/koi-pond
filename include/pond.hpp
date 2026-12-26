@@ -477,7 +477,76 @@ struct Pond {
     }
     inline Cell ink(char c, Ink role, double light) { return {mix(pal[Water], pal[role], light), c}; }
 
+    // Every wave uses the same two colors. Cache the exact mix256 results.
+    // With 0 < f <= 1.12 and amp <= .83 the weight always fits the table.
+    std::array<uint32_t, 257> wave_colors{};
+    uint32_t wave_bg = 0, wave_fg = 0;
+
+#if defined(__x86_64__)
+    // Convert four double comparison results to one mask for four packed cells.
+    __attribute__((target("avx2"))) static __m128i cellMask(__m256d test) {
+        const __m256i lanes = _mm256_setr_epi32(0, 2, 4, 6, 0, 0, 0, 0);
+        return _mm256_castsi256_si128(_mm256_permutevar8x32_epi32(_mm256_castpd_si256(test), lanes));
+    }
+
+    // Return the first column still to draw, with its position for the scalar tail.
+    __attribute__((target("avx2,bmi,bmi2"))) int waveRowAvx2(Cell *row, int x, int x1, double &position,
+                                                             double du, double phase, double base_f,
+                                                             double amp) const {
+        double u = position;
+        const __m256d base = _mm256_set1_pd(base_f);
+        const __m256d angle = _mm256_set1_pd(phase);
+        const __m256d scale = _mm256_set1_pd(amp * 256);
+        for (; x + 3 <= x1; x += 4) {
+            // Preserve scalar rounding of successive positions.
+            double a = u, b = a + du, c = b + du, d = c + du;
+            u = d + du;
+            __m256d pos = _mm256_setr_pd(a, b, c, d);
+            __m256d q = _mm256_sub_pd(base, _mm256_mul_pd(pos, pos));
+            if (!_mm256_movemask_pd(_mm256_cmp_pd(q, _mm256_set1_pd(-.12), _CMP_GT_OQ))) {
+                if (a > 0)
+                    return x1 + 1;
+                continue;
+            }
+
+            // Match sin_fast, including the float subtraction before interpolation.
+            __m256d arg = _mm256_add_pd(angle, _mm256_mul_pd(pos, _mm256_set1_pd(5)));
+            __m256d p = _mm256_mul_pd(arg, _mm256_set1_pd(inv_two_pi));
+            __m256d idx = _mm256_mul_pd(_mm256_sub_pd(p, _mm256_floor_pd(p)), _mm256_set1_pd(TrigLUT::N));
+            __m128i vi = _mm256_cvttpd_epi32(idx);
+            __m256d frac = _mm256_sub_pd(idx, _mm256_cvtepi32_pd(vi));
+            __m128 lo = _mm_i32gather_ps(kTrigLut.table, vi, 4);
+            // A tiny negative phase can round to exactly one turn after wrapping.
+            __m128i next = _mm_min_epi32(_mm_add_epi32(vi, _mm_set1_epi32(1)), _mm_set1_epi32(TrigLUT::N));
+            __m128 hi = _mm_i32gather_ps(kTrigLut.table, next, 4);
+            __m256d sin =
+                _mm256_add_pd(_mm256_cvtps_pd(lo), _mm256_mul_pd(_mm256_cvtps_pd(_mm_sub_ps(hi, lo)), frac));
+            __m256d f = _mm256_add_pd(q, _mm256_mul_pd(_mm256_set1_pd(.12), sin));
+
+            __m128i mask = cellMask(_mm256_cmp_pd(f, _mm256_setzero_pd(), _CMP_GT_OQ));
+            __m128i bright = cellMask(_mm256_cmp_pd(f, _mm256_set1_pd(.48), _CMP_GT_OQ));
+            __m128i weight = _mm256_cvttpd_epi32(_mm256_mul_pd(f, scale));
+            __m128i rgb = _mm_i32gather_epi32(reinterpret_cast<const int *>(wave_colors.data()),
+                                              _mm_and_si128(weight, mask), 4);
+            __m128i ch = _mm_blendv_epi8(_mm_set1_epi32(Cell{0, '-'}.bits()),
+                                         _mm_set1_epi32(Cell{0, '~'}.bits()), bright);
+            _mm_maskstore_epi32(reinterpret_cast<int *>(row + x), mask, _mm_or_si128(ch, rgb));
+        }
+        position = u;
+        return x;
+    }
+#endif
+
     void water(double t) {
+        if (wave_bg != pal[Water] || wave_fg != pal[Wave]) {
+            wave_bg = pal[Water];
+            wave_fg = pal[Wave];
+            for (unsigned i = 0; i < wave_colors.size(); ++i)
+                wave_colors[i] = mix256(wave_bg, wave_fg, i);
+        }
+#if defined(__x86_64__)
+        const bool avx2 = useAvx2();
+#endif
         double inv_ch = 1.0 / ch;
         for (int i = 0; i < 31; i++) {
             const auto &wc = waves[i];
@@ -493,19 +562,27 @@ struct Pond {
             double du = cw * wc.inv_span;
             for (int y = y0; y <= y1; y++) {
                 double v = ((y + .5) * ch - cy) * inv_ch;
-                double base_u =
-                    ((x0 + .5) * cw - cx) * wc.inv_span + .21 * v + .18 * fsin(phase + v * .81);
                 double base_f = 1.0 - .157 * v * v;
+                if (base_f <= -.12)
+                    continue;
+                double u = ((x0 + .5) * cw - cx) * wc.inv_span + .21 * v + .18 * fsin(phase + v * .81);
                 double amp = .56 + .27 * fsin(phase + v * .4);
                 Cell *row = &grid[y * cols];
-                double u = base_u;
-                for (int x = x0; x <= x1; x++, u += du) {
+                int x = x0;
+#if defined(__x86_64__)
+                if (avx2)
+                    x = waveRowAvx2(row, x, x1, u, du, phase, base_f, amp);
+#endif
+                for (; x <= x1; x++, u += du) {
                     double q = base_f - u * u;
-                    if (q <= -.12)
+                    if (q <= -.12) {
+                        if (u > 0)
+                            break;
                         continue;
+                    }
                     double f = q + .12 * fsin(phase + u * 5);
                     if (f > 0)
-                        row[x] = ink(f > .48 ? '~' : '-', Wave, f * amp);
+                        row[x] = {wave_colors[int(f * amp * 256)], f > .48 ? '~' : '-'};
                 }
             }
         }
