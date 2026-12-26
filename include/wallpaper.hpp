@@ -13,6 +13,7 @@ extern "C" {
 #include "xdg-output-unstable-v1-client-protocol.h"
 #include "cursor-shape-v1-client-protocol.h"
 #include "hyprland-lock-notify-v1-client-protocol.h"
+#include "linux-dmabuf-v1-client-protocol.h"
 }
 
 namespace koi {
@@ -22,6 +23,7 @@ struct ShmBuffer {
     size_t size = 0;
     int width = 0;
     int height = 0;
+    int dmabuf = -1; // Set if the compositor reads our memory directly.
     bool busy = false;
     std::vector<Cell> prev_grid;
     uint32_t prev_water = ~0u;
@@ -35,6 +37,9 @@ struct ShmBuffer {
             munmap(pixels, size);
             pixels = nullptr;
         }
+        if (dmabuf >= 0)
+            close(dmabuf);
+        dmabuf = -1;
         size = 0;
         width = height = 0;
         busy = false;
@@ -42,6 +47,7 @@ struct ShmBuffer {
         prev_grid.shrink_to_fit();
         prev_water = ~0u;
     }
+    void access(bool begin) const;
     ~ShmBuffer() { destroy(); }
 };
 
@@ -62,6 +68,7 @@ struct Output {
     bool configured = false;
     bool frame_pending = false;
     bool needs_static_redraw = true;
+    bool still = false; // Showing a frame that needs none of our buffers.
     int slot1_idle_frames = 0;
 
     ShmBuffer slots[2];
@@ -130,6 +137,8 @@ struct App {
     wl_registry *registry = nullptr;
     wl_compositor *compositor = nullptr;
     wl_shm *shm = nullptr;
+    zwp_linux_dmabuf_v1 *dmabuf = nullptr;
+    bool direct_buffers = false;
     zwlr_layer_shell_v1 *layer_shell = nullptr;
     zxdg_output_manager_v1 *xdg_out_mgr = nullptr;
     hyprland_lock_notifier_v1 *lock_notifier = nullptr;
@@ -255,6 +264,9 @@ struct App {
         timerfd_settime(anim_tfd, 0, &its, nullptr);
     }
 
+    void bind_dmabuf(uint32_t name, uint32_t version);
+    bool create_direct_buffer(ShmBuffer &buf, int w, int h);
+    void settle(Output &o);
     bool ensure_vk(Output &o);
     bool render_output_shm(Output &o, bool is_animation);
     bool render_output(Output &o, bool is_animation);

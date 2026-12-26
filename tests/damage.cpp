@@ -1,0 +1,125 @@
+// The compositor redraws only what it is told has changed. Play its part with a
+// plain copy, and check that the screen always ends up equal to the buffer.
+#include "pond.hpp"
+#undef NDEBUG
+#include <cassert>
+#include <cstdio>
+#include <random>
+#include <thread>
+
+using namespace koi;
+
+static const uint32_t colors[] = {0x19191b, 0x304849, 0x496464, 0x203024, 0x467042, 0x619459,
+                                  0x385c39, 0xb58acb, 0xebddf6, 0xefbb57, 0xe5ded5, 0xdf4834,
+                                  0xa83a29, 0xefb449, 0xc88025, 0xa5a4a2, 0xb9b4ad, 0x100f13};
+
+// The cheapest cover made of horizontal bands, found by trying every split.
+static int bestCost(const DamageCover &cover) {
+    const CellMask &mask = cover.mask;
+    std::vector<int> best(mask.rows + 1, 1 << 30);
+    std::vector<uint64_t> band(mask.words);
+    best[0] = 0;
+    for (int top = 0; top < mask.rows; top++) {
+        std::fill(band.begin(), band.end(), 0);
+        for (int y = top; y < mask.rows; y++) {
+            for (int i = 0; i < mask.words; i++)
+                band[i] |= mask.row(y)[i];
+            best[y + 1] = std::min(best[y + 1], best[top] + cover.price(band.data(), y - top + 1));
+        }
+    }
+    return best[mask.rows];
+}
+
+// Return the cost of the cover, after checking that it is complete and disjoint.
+static int checkCover(DamageCover &cover) {
+    const CellMask &mask = cover.mask;
+    std::vector<int> hits(size_t(mask.cols) * mask.rows);
+    int cost = 0;
+    cover.cover([&](int x, int y, int w, int h) {
+        assert(x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= mask.cols && y + h <= mask.rows);
+        cost += cover.rect_cost + w * h;
+        for (int j = y; j < y + h; j++)
+            for (int i = x; i < x + w; i++)
+                hits[size_t(j) * mask.cols + i]++;
+    });
+    for (int y = 0; y < mask.rows; y++)
+        for (int x = 0; x < mask.cols; x++) {
+            int n = hits[size_t(y) * mask.cols + x];
+            assert(n <= 1);
+            assert(n || !(mask.row(y)[x >> 6] >> (x & 63) & 1));
+        }
+    return cost;
+}
+
+static void randomMasks() {
+    std::mt19937 random(7);
+    for (int run = 0; run < 400; run++) {
+        // Include widths that end on, just before and just after a word.
+        int cols = run % 5 == 0 ? 64 * (1 + run % 3) : 1 + int(random() % 200), rows = 1 + int(random() % 24);
+        std::vector<Cell> before(size_t(cols) * rows, Cell{0x19191b, ' '}), after = before;
+        unsigned density = run % 4 == 0 ? 1 : 2 + random() % 60;
+        for (auto &cell : after)
+            if (random() % density == 0)
+                cell.rgb = 0xffffff;
+        DamageCover cover;
+        cover.rect_cost = int(random() % 100);
+        cover.mask.compare(before.data(), after.data(), cols, rows);
+        for (int y = 0; y < rows; y++)
+            for (int x = 0; x < cols; x++)
+                assert((cover.mask.row(y)[x >> 6] >> (x & 63) & 1) == (after[size_t(y) * cols + x] != before[0]));
+        assert(checkCover(cover) >= bestCost(cover));
+    }
+}
+
+static void playback(int w, int h, const char *mode, const std::vector<int> &order) {
+    Pond pond(w, h), whole(w, h);
+    pond.weather.setMode(mode);
+    whole.weather.setMode(mode);
+    size_t size = size_t(w) * h;
+    std::vector<uint32_t> buffer[2]{std::vector<uint32_t>(size), std::vector<uint32_t>(size)};
+    std::vector<uint32_t> screen(size), redraw(size);
+    std::vector<Cell> grids[2];
+    uint32_t water[2]{~0u, ~0u}, palette[Eye + 1];
+    std::copy_n(colors, Eye + 1, palette);
+    std::vector<DamageRect> damage;
+    double cost = 0, best = 0;
+    for (int frame = 0; frame < 90; frame++) {
+        int b = order[size_t(frame) % order.size()];
+        if (frame == 40)
+            palette[Scarlet] = 0x44aaff;
+        if (frame == 60)
+            palette[Water] = 0x101418;
+        double t = 7 + frame / 30. + (frame > 70 ? 20 : 0);
+        // The second buffer appears late, as it does on the desktop.
+        pond.drawDamageWithState(t, palette, buffer[b].data(), grids[b], water[b], &damage);
+        for (const auto &r : damage) {
+            assert(r.x >= 0 && r.y >= 0 && r.w > 0 && r.h > 0 && r.x + r.w <= w && r.y + r.h <= h);
+            for (int y = r.y; y < r.y + r.h; y++)
+                std::copy_n(&buffer[b][size_t(y) * w + r.x], r.w, &screen[size_t(y) * w + r.x]);
+        }
+        assert(screen == buffer[b]);
+        std::vector<Cell> none;
+        uint32_t unset = ~0u;
+        whole.drawDamageWithState(t, palette, redraw.data(), none, unset, nullptr);
+        assert(redraw == buffer[b]);
+        if (damage.size() > 1) {
+            cost += checkCover(pond.cover);
+            best += bestCost(pond.cover);
+        }
+    }
+    assert(cost <= 1.08 * best);
+    std::printf("%dx%d %-6s cover costs %.1f%% more than the best\n", w, h, mode, 100 * (cost / best - 1));
+}
+
+int main() {
+    randomMasks();
+    std::vector<std::thread> modes;
+    for (const char *mode : Weather::names)
+        modes.emplace_back([mode] {
+            playback(1920, 1080, mode, {0});
+            playback(1366, 768, mode, {0, 1});
+            playback(1080, 1920, mode, {0, 1, 0, 0, 1, 1, 0});
+        });
+    for (auto &mode : modes)
+        mode.join();
+}
