@@ -138,6 +138,13 @@ build/test-clock.so: tests/clock.c | build
 test-gpu: build/test-clock.so koi-wallpaper
 	tests/buffers.sh
 
+# Compare the working tree with an older commit. GUI can name a wrapper for the live part.
+BASE ?= 581a892
+.PHONY: bench
+bench:
+	python3 bench/frames.py $(BASE)
+	$(GUI) python3 bench/live.py --base $(BASE)
+
 install-cli: libpond.so
 	python3 install --cli
 
