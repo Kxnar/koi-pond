@@ -35,15 +35,15 @@ struct TrigLUT {
         return sin_fast(x + pi * 0.5);
     }
 };
+inline const TrigLUT kTrigLut{};
 inline const TrigLUT &trig_lut() {
-    static const TrigLUT lut;
-    return lut;
+    return kTrigLut;
 }
 inline double fsin(double x) {
-    return trig_lut().sin_fast(x);
+    return kTrigLut.sin_fast(x);
 }
 inline double fcos(double x) {
-    return trig_lut().cos_fast(x);
+    return kTrigLut.cos_fast(x);
 }
 
 struct Vec {

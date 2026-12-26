@@ -96,10 +96,9 @@ struct Pond {
     bool snowy_lilies = false;
     std::array<uint32_t, Eye + 1> winter_pal{};
 
-    struct Sample {
-        float u, v, dist;
-    };
-    std::vector<Sample> samples_buf;
+    std::vector<float> sample_u;
+    std::vector<float> sample_v;
+    std::vector<float> sample_d2;
 
     static constexpr int spine_count = segments;
     struct SharedLUT {
@@ -126,9 +125,9 @@ struct Pond {
             }
         }
     };
+    static inline const SharedLUT kSharedLut{};
     static const SharedLUT &lut() {
-        static const SharedLUT s;
-        return s;
+        return kSharedLut;
     }
 
     struct CellSize { int width, height; };
@@ -302,8 +301,12 @@ struct Pond {
         grid.shrink_to_fit();
         previous.clear();
         previous.shrink_to_fit();
-        samples_buf.clear();
-        samples_buf.shrink_to_fit();
+        sample_u.clear();
+        sample_u.shrink_to_fit();
+        sample_v.clear();
+        sample_v.shrink_to_fit();
+        sample_d2.clear();
+        sample_d2.shrink_to_fit();
         lily_cells.clear();
         lily_cells.shrink_to_fit();
         diff_cols.clear();
@@ -565,9 +568,33 @@ struct Pond {
         });
     }
 
-    // Sweep a fin out from the spine. The outer rays trail the inner ones.
-    void fin(Vec root, Vec axis, double len, double width, double sweep, double bend, Ink color,
-             double light, bool tail = false) {
+    // Intersect [rx0, rx1] with {x : lo <= val0 + x * slope <= hi} with a conservative margin.
+    static inline void clipStrip(double slope, double val0, double lo, double hi, int &rx0, int &rx1) {
+        double eps = 1e-6 * (abs(hi - lo) + 1.0);
+        double a = lo - eps - val0;
+        double b = hi + eps - val0;
+        if (slope > 1e-12) {
+            double lo_x = std::ceil(a / slope);
+            double hi_x = std::floor(b / slope);
+            if (lo_x > rx0)
+                rx0 = lo_x > rx1 ? rx1 + 1 : int(lo_x);
+            if (hi_x < rx1)
+                rx1 = hi_x < rx0 ? rx0 - 1 : int(hi_x);
+        } else if (slope < -1e-12) {
+            double lo_x = std::ceil(b / slope);
+            double hi_x = std::floor(a / slope);
+            if (lo_x > rx0)
+                rx0 = lo_x > rx1 ? rx1 + 1 : int(lo_x);
+            if (hi_x < rx1)
+                rx1 = hi_x < rx0 ? rx0 - 1 : int(hi_x);
+        } else if (val0 < lo - eps || val0 > hi + eps) {
+            rx0 = rx1 + 1;
+        }
+    }
+
+    template <bool Tail>
+    inline void finCore(Vec root, Vec axis, double len, double width, double sweep, double bend,
+                        Ink color, double light) {
         auto perp = axis.normal();
         double inv_len = 1.0 / len;
         double inv_width = 1.0 / width;
@@ -575,38 +602,107 @@ struct Pond {
         double rx = abs(axis.x) * (len * .55) + abs(perp.x) * max_lat + cw;
         double ry = abs(axis.y) * (len * .55) + abs(perp.y) * max_lat + ch;
         Vec mid = root + axis * (len * .5);
-        area(mid, rx, ry, [&](Cell &cell, Vec p) {
-            Vec q = p + axis * (len * .5);
-            double u = q.dot(axis) * inv_len;
-            if (u < 0 || u > 1.02)
-                return;
-            double centre = u * (sweep + bend * u);
-            double envelope;
-            if (tail) {
-                envelope = .15 + 1.04 * fsin(u * 1.39);
-            } else {
-                const auto &fin_env_lut = lut().fin_env;
-                double idx = u * (256.0 / 1.02);
-                int ii = int(idx);
-                if (ii >= 256)
-                    envelope = fin_env_lut[256];
-                else
-                    envelope = fin_env_lut[ii] + (fin_env_lut[ii + 1] - fin_env_lut[ii]) * (idx - ii);
+        int x0 = std::max(0, int((mid.x - rx) / cw));
+        int x1 = std::min(cols - 1, int((mid.x + rx) / cw));
+        int y0 = std::max(0, int((mid.y - ry) / ch));
+        int y1 = std::min(rows - 1, int((mid.y + ry) / ch));
+        if (x0 > x1 || y0 > y1)
+            return;
+        // Tight lateral bounds of centre(u) +- envelope(u) for u in [0, 1.02].
+        double c1 = 1.02 * (sweep + bend * 1.02);
+        double c_min = std::min(0.0, c1), c_max = std::max(0.0, c1);
+        if (bend != 0.0) {
+            double uv = -sweep / (2.0 * bend);
+            if (uv > 0.0 && uv < 1.02) {
+                double cv = uv * (sweep + bend * uv);
+                c_min = std::min(c_min, cv);
+                c_max = std::max(c_max, cv);
             }
-            double v = (q.dot(perp) * inv_width - centre) / envelope;
-            if (abs(v) > 1)
-                return;
-            double end = tail ? .57 + .43 * fsin(abs(v) * 2.15) : .96 + .04 * fcos(v * 5);
-            if (u > end)
-                return;
-            double slope =
-                sweep + 2 * bend * u + v * (tail ? 1.35 * fcos(u * 1.39) : 2.5 * fcos(u * pi));
-            double ray = fcos(v * (tail ? 18 : 11));
-            char c = ray < -.19 ? ':' : stroke(axis * len + perp * (width * slope));
-            if (tail && u < .13)
-                c = '+';
-            cell = ink(c, color, light * (.67 + .24 * ray + .15 * abs(v)) * (1 - .35 * u));
-        });
+        }
+        double max_env = Tail ? 1.20 : 1.02;
+        double lat_min = width * (c_min - max_env);
+        double lat_max = width * (c_max + max_env);
+        double half_len_ax = axis.x * (len * .5);
+        double half_len_ay = axis.y * (len * .5);
+        double qx0 = .5 * cw - mid.x + half_len_ax;
+        double slope_u = cw * axis.x;
+        double slope_lat = cw * perp.x;
+        const float *fin_env_lut = lut().fin_env.data();
+        const uint32_t water_rgb = pal[Water];
+        const uint32_t role_rgb = pal[color];
+
+        for (int y = y0; y <= y1; y++) {
+            double py = (y + .5) * ch - mid.y;
+            double qy = py + half_len_ay;
+            int rx0 = x0, rx1 = x1;
+            clipStrip(slope_u, qx0 * axis.x + qy * axis.y, 0.0, 1.02 * len, rx0, rx1);
+            if (rx0 > rx1)
+                continue;
+            clipStrip(slope_lat, qx0 * perp.x + qy * perp.y, lat_min, lat_max, rx0, rx1);
+            if (rx0 > rx1)
+                continue;
+            Cell *row = &grid[y * cols];
+            for (int x = rx0; x <= rx1; x++) {
+                double px = (x + .5) * cw - mid.x;
+                Vec q = {px + half_len_ax, qy};
+                double u = q.dot(axis) * inv_len;
+                if (u < 0 || u > 1.02)
+                    continue;
+                double centre = u * (sweep + bend * u);
+                double envelope;
+                if constexpr (Tail) {
+                    envelope = .15 + 1.04 * fsin(u * 1.39);
+                } else {
+                    double idx = u * (256.0 / 1.02);
+                    int ii = int(idx);
+                    if (ii >= 256)
+                        envelope = fin_env_lut[256];
+                    else
+                        envelope = fin_env_lut[ii] + (fin_env_lut[ii + 1] - fin_env_lut[ii]) * (idx - ii);
+                }
+                double v = (q.dot(perp) * inv_width - centre) / envelope;
+                if (abs(v) > 1)
+                    continue;
+                double end = Tail ? .57 + .43 * fsin(abs(v) * 2.15) : .96 + .04 * fcos(v * 5);
+                if (u > end)
+                    continue;
+                double slope =
+                    sweep + 2 * bend * u + v * (Tail ? 1.35 * fcos(u * 1.39) : 2.5 * fcos(u * pi));
+                double ray = fcos(v * (Tail ? 18 : 11));
+                char c = ray < -.19 ? ':' : stroke(axis * len + perp * (width * slope));
+                if constexpr (Tail) {
+                    if (u < .13)
+                        c = '+';
+                }
+                row[x] = {mix(water_rgb, role_rgb, light * (.67 + .24 * ray + .15 * abs(v)) * (1 - .35 * u)), c};
+            }
+        }
+    }
+
+#if defined(__x86_64__)
+    __attribute__((target("avx2,bmi,bmi2"), optimize("fp-contract=off")))
+    void finAvx2(Vec root, Vec axis, double len, double width, double sweep, double bend, Ink color,
+                 double light, bool tail) {
+        if (tail)
+            finCore<true>(root, axis, len, width, sweep, bend, color, light);
+        else
+            finCore<false>(root, axis, len, width, sweep, bend, color, light);
+    }
+#endif
+
+    // Sweep a fin out from the spine. The outer rays trail the inner ones.
+    void fin(Vec root, Vec axis, double len, double width, double sweep, double bend, Ink color,
+             double light, bool tail = false) {
+#if defined(__x86_64__)
+        if (useAvx2()) {
+            finAvx2(root, axis, len, width, sweep, bend, color, light, tail);
+            return;
+        }
+#endif
+        if (tail)
+            finCore<true>(root, axis, len, width, sweep, bend, color, light);
+        else
+            finCore<false>(root, axis, len, width, sweep, bend, color, light);
     }
 
     template<bool gpu = false> double routeDistance(int id, double t, double beat) const {
@@ -641,7 +737,8 @@ struct Pond {
                 double cs = gpu ? std::cos(sway) : fcos(sway);
                 double sn = gpu ? std::sin(sway) : fsin(sway);
                 Vec rot = dir * cs + dir.normal() * sn;
-                directions[i] = rot * (1.0 / rot.length());
+                double len = rot.length();
+                directions[i] = len > 0 ? rot * (1.0 / len) : Vec{1, 0};
                 spine[i] = spine[i - 1] + directions[i] * seg_len;
             }
         };
@@ -665,95 +762,288 @@ struct Pond {
         return effects && effects->fish[id].active ? beat + effects->fish[id].phase : beat;
     }
 
-    void fish(int id, double t) {
-        double L = sizes[id] * unit;
-        float inv_L = float(1.0 / L);
-        double beat = tailBeat(id, t);
-        double depth = .91 + .085 * fsin(t * .66 + id * 2.);
+#if defined(__x86_64__)
+    __attribute__((target("avx2,bmi,bmi2"), optimize("fp-contract=off")))
+    void fishBodyAvx2(int id, double L, double depth, const Vec *spine, const Vec *spine_dir,
+                      int x0, int y0, int x1, int y1, int stride, int row_stride) {
         constexpr int count = spine_count;
-        Vec spine[count + 1];
-        Vec spine_dir[count + 1];
-        buildSpine(id, t, beat, L, spine, spine_dir);
-        double seg_len = L * .758 / count;
-        Ink fins = id == 1 ? Honey : Fin;
-        for (double side : {-1., 1.}) {
-            for (int k : {12, 25}) {
-                double fk = k == 12 ? 1 : .66;
-                Vec dir = spine_dir[k], n = dir.normal() * side;
-                Vec root = spine[k] + n * (L * .064 * fk);
-                double ang = .79 + .19 * fsin(beat + side * .6 + k * .4);
-                fin(root, dir * fcos(ang) + n * fsin(ang), L * .154 * fk, L * .048 * fk, -.24 * side,
-                    -.69 * side, fins, .71 * depth);
-            }
-        }
-        Vec last = spine_dir[count];
-        fin(spine[count] - last * (L * .012), last, L * .265, L * .098, .48 * fsin(beat - 5.6),
-            1.02 * fsin(beat - 7.4), fins, .93 * depth, true);
-
-        // A cell belongs to its closest spine segment. Interpolate in fish space,
-        // so the pattern swims with the body instead of crawling across the grid.
-        double radius = .118 * L;
+        const double radius = .118 * L;
         const auto &seg_max_half = lut().seg_max_half;
         const auto &body_half_lut = lut().body_half;
-        int x0 = cols, y0 = rows, x1 = 0, y1 = 0;
-        for (int i = 0; i <= count; i++) {
-            double r_i = (i == 0 ? radius : std::min(radius, L * seg_max_half[i] * 1.12 + seg_len));
-            x0 = std::min(x0, int((spine[i].x - r_i) / cw));
-            x1 = std::max(x1, int((spine[i].x + r_i) / cw));
-            y0 = std::min(y0, int((spine[i].y - r_i) / ch));
-            y1 = std::max(y1, int((spine[i].y + r_i) / ch));
-        }
-        x0 = std::max(0, x0);
-        y0 = std::max(0, y0);
-        x1 = std::min(cols - 1, x1);
-        y1 = std::min(rows - 1, y1);
-        if (x1 < x0 || y1 < y0)
-            return;
-        int stride = x1 - x0 + 1;
-        int box_cells = stride * (y1 - y0 + 1);
-        samples_buf.resize(box_cells);
-        for (int i = 0; i < box_cells; i++)
-            samples_buf[i] = {0.f, 0.f, 1e20f};
-        float half = float(L * .379 / count);
-        float inv_half = 1.0f / half;
-        float inv_count = 1.0f / count;
-        float fcw = float(cw), fch = float(ch);
+        const float half = float(L * .379 / count);
+        const float inv_half = 1.0f / half;
+        const float inv_count = 1.0f / count;
+        const float inv_L = float(1.0 / L);
+        const float fcw = float(cw), fch = float(ch);
+        const float inv_fcw = 1.0f / fcw;
+
+        const __m256 v_zero = _mm256_setzero_ps();
+        const __m256 v_sign = _mm256_set1_ps(-0.0f);
+        const __m256 v_half = _mm256_set1_ps(half);
+        const __m256 v_inv_half = _mm256_set1_ps(inv_half);
+        const __m256 v_inv_count = _mm256_set1_ps(inv_count);
+        const __m256 v_inv_L = _mm256_set1_ps(inv_L);
+        const __m256 v_neg1 = _mm256_set1_ps(-1.0f);
+        const __m256 v_pos1 = _mm256_set1_ps(1.0f);
+        const __m256 v_pt5 = _mm256_set1_ps(0.5f);
+        const __m256 v_step = _mm256_setr_ps(0.f, fcw, 2.f * fcw, 3.f * fcw, 4.f * fcw, 5.f * fcw,
+                                             6.f * fcw, 7.f * fcw);
+        alignas(32) static constexpr int32_t kTailI32[8][8] = {
+            {0, 0, 0, 0, 0, 0, 0, 0},
+            {-1, 0, 0, 0, 0, 0, 0, 0},
+            {-1, -1, 0, 0, 0, 0, 0, 0},
+            {-1, -1, -1, 0, 0, 0, 0, 0},
+            {-1, -1, -1, -1, 0, 0, 0, 0},
+            {-1, -1, -1, -1, -1, 0, 0, 0},
+            {-1, -1, -1, -1, -1, -1, 0, 0},
+            {-1, -1, -1, -1, -1, -1, -1, 0},
+        };
+
+        float *su = sample_u.data();
+        float *sv = sample_v.data();
+        float *sd = sample_d2.data();
+
         for (int i = 1; i <= count; i++) {
             float dx = float(spine_dir[i].x), dy = float(spine_dir[i].y);
             float nx = -dy, ny = dx;
             float mx = float((spine[i].x + spine[i - 1].x) * .5);
             float my = float((spine[i].y + spine[i - 1].y) * .5);
             double seg_r = std::min(radius, L * seg_max_half[i] * 1.12 + half + std::max(cw, ch));
+            float seg_r_f = float(seg_r);
             float seg_r2 = float(seg_r * seg_r);
             int left = std::max(x0, int((mx - seg_r) / cw));
             int right = std::min(x1, int((mx + seg_r) / cw));
             int top = std::max(y0, int((my - seg_r) / ch));
             int bot = std::min(y1, int((my + seg_r) / ch));
             float u_base = float(i) - .5f;
+            float half_adx = half * std::abs(dx);
+            float half_ady = half * std::abs(dy);
+
+            const __m256 v_dx = _mm256_set1_ps(dx);
+            const __m256 v_nx = _mm256_set1_ps(nx);
+            const __m256 v_seg_r2 = _mm256_set1_ps(seg_r2);
+            const __m256 v_ubase = _mm256_set1_ps(u_base);
+
             for (int y = top; y <= bot; y++) {
                 float py = (y + .5f) * fch - my;
-                float px = (left + .5f) * fcw - mx;
-                Sample *srow = &samples_buf[(y - y0) * stride - x0];
-                for (int x = left; x <= right; x++, px += fcw) {
+                float py_rem = std::max(0.f, std::abs(py) - half_ady);
+                if (py_rem > seg_r_f)
+                    continue;
+                float span_x = half_adx + std::sqrt(std::max(0.f, seg_r2 - py_rem * py_rem)) + 1e-2f;
+                int rl = std::max(left, int(std::ceil((mx - span_x) * inv_fcw - .5f)));
+                int rr = std::min(right, int(std::floor((mx + span_x) * inv_fcw - .5f)));
+                if (rl > rr)
+                    continue;
+
+                const __m256 v_py_dy = _mm256_set1_ps(py * dy);
+                const __m256 v_py_ny = _mm256_set1_ps(py * ny);
+                size_t row_off = size_t(y - y0) * size_t(row_stride);
+                float *urow = su + row_off;
+                float *vrow = sv + row_off;
+                float *drow = sd + row_off;
+
+                int rx = rl - x0;
+                int r_end = rr - x0;
+                float px0 = (rl + .5f) * fcw - mx;
+                for (; rx <= r_end; rx += 8, px0 += 8.f * fcw) {
+                    __m256 v_px = _mm256_add_ps(_mm256_set1_ps(px0), v_step);
+                    __m256 v_along = _mm256_add_ps(_mm256_mul_ps(v_px, v_dx), v_py_dy);
+                    __m256 v_across = _mm256_add_ps(_mm256_mul_ps(v_px, v_nx), v_py_ny);
+                    __m256 v_abs_along = _mm256_andnot_ps(v_sign, v_along);
+                    __m256 v_beyond = _mm256_max_ps(v_zero, _mm256_sub_ps(v_abs_along, v_half));
+                    __m256 v_dist2 = _mm256_add_ps(_mm256_mul_ps(v_beyond, v_beyond),
+                                                   _mm256_mul_ps(v_across, v_across));
+                    __m256 v_old_d2 = _mm256_loadu_ps(drow + rx);
+                    __m256 v_cmp = _mm256_and_ps(_mm256_cmp_ps(v_dist2, v_old_d2, _CMP_LT_OQ),
+                                                 _mm256_cmp_ps(v_dist2, v_seg_r2, _CMP_LE_OQ));
+                    int rem = r_end - rx + 1;
+                    if (rem < 8)
+                        v_cmp = _mm256_and_ps(
+                            v_cmp, _mm256_castsi256_ps(_mm256_load_si256(
+                                       reinterpret_cast<const __m256i *>(kTailI32[rem]))));
+                    if (_mm256_movemask_ps(v_cmp) == 0)
+                        continue;
+                    __m256 v_ta = _mm256_min_ps(
+                        v_pos1, _mm256_max_ps(v_neg1, _mm256_mul_ps(v_along, v_inv_half)));
+                    __m256 v_new_u = _mm256_mul_ps(
+                        _mm256_add_ps(v_ubase, _mm256_mul_ps(v_ta, v_pt5)), v_inv_count);
+                    __m256 v_new_v = _mm256_mul_ps(v_across, v_inv_L);
+                    _mm256_storeu_ps(drow + rx, _mm256_blendv_ps(v_old_d2, v_dist2, v_cmp));
+                    _mm256_storeu_ps(urow + rx,
+                                     _mm256_blendv_ps(_mm256_loadu_ps(urow + rx), v_new_u, v_cmp));
+                    _mm256_storeu_ps(vrow + rx,
+                                     _mm256_blendv_ps(_mm256_loadu_ps(vrow + rx), v_new_v, v_cmp));
+                }
+            }
+        }
+
+        const __m256 v_huge = _mm256_set1_ps(1e19f);
+        const __m256d c_u = _mm256_setr_pd(17.0, 28.0, 36.0, 87.0);
+        const __m256d c_v = _mm256_setr_pd(15.0, -38.0, 59.0, 65.0);
+        const __m256d c_off = _mm256_setr_pd(0.0, pi * 0.5, 0.0, 0.0);
+        const __m256d c_inv2pi = _mm256_set1_pd(inv_two_pi);
+        const __m256d c_N = _mm256_set1_pd(double(TrigLUT::N));
+        const __m256d c_w = _mm256_setr_pd(1.0, 0.58, 0.38, 0.17);
+        const float *sin_tbl = kTrigLut.table;
+        const uint32_t water_rgb = pal[Water];
+
+        for (int y = y0; y <= y1; y++) {
+            size_t row_off = size_t(y - y0) * size_t(row_stride);
+            const float *urow = su + row_off;
+            const float *vrow = sv + row_off;
+            const float *drow = sd + row_off;
+            Cell *grow = &grid[y * cols + x0];
+            for (int rx = 0; rx < stride; rx += 8) {
+                unsigned mask = unsigned(
+                    _mm256_movemask_ps(_mm256_cmp_ps(_mm256_loadu_ps(drow + rx), v_huge, _CMP_LT_OQ)));
+                int rem = stride - rx;
+                if (rem < 8)
+                    mask &= (1u << rem) - 1u;
+                while (mask) {
+                    int cx = rx + __builtin_ctz(mask);
+                    mask &= mask - 1;
+                    float fu = urow[cx];
+                    if (fu <= 0.f || fu >= 1.f)
+                        continue;
+                    float fd2 = drow[cx];
+                    double u = fu, v = vrow[cx];
+                    double idx = u * 512.0;
+                    int ii = int(idx);
+                    double bhalf =
+                        body_half_lut[ii] + (body_half_lut[ii + 1] - body_half_lut[ii]) * (idx - ii);
+                    double Lb = L * bhalf;
+                    double limit = Lb * 1.035;
+                    if (fd2 > limit * limit)
+                        continue;
+                    double dd = std::sqrt(double(fd2)) / Lb;
+                    double fleck = hash(int(57 * u), int(74 * (v + .2)));
+                    double u2 = u * u;
+                    double u5 = u2 * u2 * u;
+                    double light = clamp(.94 - .43 * dd * dd + .07 * fleck - 1.1 * v - .24 * u5);
+
+                    // Evaluate all four pattern trig terms in parallel with exact double math.
+                    __m256d arg = _mm256_add_pd(
+                        _mm256_add_pd(_mm256_mul_pd(_mm256_set1_pd(u), c_u),
+                                      _mm256_mul_pd(_mm256_set1_pd(v), c_v)),
+                        c_off);
+                    __m256d p = _mm256_mul_pd(arg, c_inv2pi);
+                    p = _mm256_sub_pd(p, _mm256_floor_pd(p));
+                    __m256d vidx = _mm256_mul_pd(p, c_N);
+                    __m128i vi = _mm256_cvttpd_epi32(vidx);
+                    __m256d vf = _mm256_sub_pd(vidx, _mm256_cvtepi32_pd(vi));
+                    __m256d t0 = _mm256_cvtps_pd(_mm_i32gather_ps(sin_tbl, vi, 4));
+                    __m256d t1 = _mm256_cvtps_pd(_mm_i32gather_ps(sin_tbl + 1, vi, 4));
+                    __m256d terms = _mm256_mul_pd(
+                        _mm256_add_pd(t0, _mm256_mul_pd(_mm256_sub_pd(t1, t0), vf)), c_w);
+                    alignas(32) double s[4];
+                    _mm256_store_pd(s, terms);
+                    double pattern = ((s[0] + s[1]) + s[2]) + s[3];
+
+                    Ink role = Ivory;
+                    if (id == 0) {
+                        double ex = (u - .114) * 1.25, ey = v + .01;
+                        if (pattern > .18 || ex * ex + ey * ey < .0025)
+                            role = Scarlet;
+                    } else if (id == 1) {
+                        role = pattern < -.36 ? Honey : Gold;
+                    } else {
+                        role = pattern < -.92 ? Ivory : (pattern > .04 ? Scarlet : Copper);
+                    }
+                    double density = clamp(.89 - .48 * dd * dd - .29 * u + .39 * (fleck - .46));
+                    char mark = ":;+*ooOO%%#@#@"[int(13 * density)];
+                    if (dd > .93)
+                        mark = dd > .99 ? '+' : 'o';
+                    if (u > .22 && u < .68 && abs(v) < .012 && fleck > .32) {
+                        mark = stroke(spine_dir[std::max(1, int(u * count))]);
+                        light *= .87;
+                    }
+                    if (dd > .96 && role == Ivory)
+                        grow[cx] = {mix(water_rgb, pal[Silk], depth * .76), mark};
+                    else
+                        grow[cx] = {mix(water_rgb, pal[role], depth * light), mark};
+                }
+            }
+        }
+    }
+#endif
+
+    void fishBodyPortable(int id, double L, double depth, const Vec *spine, const Vec *spine_dir,
+                          int x0, int y0, int x1, int y1, int stride, int row_stride) {
+        constexpr int count = spine_count;
+        const double radius = .118 * L;
+        const auto &seg_max_half = lut().seg_max_half;
+        const auto &body_half_lut = lut().body_half;
+        const float half = float(L * .379 / count);
+        const float inv_half = 1.0f / half;
+        const float inv_count = 1.0f / count;
+        const float inv_L = float(1.0 / L);
+        const float fcw = float(cw), fch = float(ch);
+        const float inv_fcw = 1.0f / fcw;
+
+        float *su = sample_u.data();
+        float *sv = sample_v.data();
+        float *sd = sample_d2.data();
+
+        for (int i = 1; i <= count; i++) {
+            float dx = float(spine_dir[i].x), dy = float(spine_dir[i].y);
+            float nx = -dy, ny = dx;
+            float mx = float((spine[i].x + spine[i - 1].x) * .5);
+            float my = float((spine[i].y + spine[i - 1].y) * .5);
+            double seg_r = std::min(radius, L * seg_max_half[i] * 1.12 + half + std::max(cw, ch));
+            float seg_r_f = float(seg_r);
+            float seg_r2 = float(seg_r * seg_r);
+            int left = std::max(x0, int((mx - seg_r) / cw));
+            int right = std::min(x1, int((mx + seg_r) / cw));
+            int top = std::max(y0, int((my - seg_r) / ch));
+            int bot = std::min(y1, int((my + seg_r) / ch));
+            float u_base = float(i) - .5f;
+            float half_adx = half * std::abs(dx);
+            float half_ady = half * std::abs(dy);
+            for (int y = top; y <= bot; y++) {
+                float py = (y + .5f) * fch - my;
+                float py_rem = std::max(0.f, std::abs(py) - half_ady);
+                if (py_rem > seg_r_f)
+                    continue;
+                float span_x = half_adx + std::sqrt(std::max(0.f, seg_r2 - py_rem * py_rem)) + 1e-2f;
+                int rl = std::max(left, int(std::ceil((mx - span_x) * inv_fcw - .5f)));
+                int rr = std::min(right, int(std::floor((mx + span_x) * inv_fcw - .5f)));
+                if (rl > rr)
+                    continue;
+                float px = (rl + .5f) * fcw - mx;
+                size_t row_off = size_t(y - y0) * size_t(row_stride);
+                float *urow = su + row_off;
+                float *vrow = sv + row_off;
+                float *drow = sd + row_off;
+                for (int x = rl; x <= rr; x++, px += fcw) {
                     float along = px * dx + py * dy;
                     float across = px * nx + py * ny;
                     float beyond = std::max(0.f, std::abs(along) - half);
                     float dist2 = beyond * beyond + across * across;
-                    if (dist2 < srow[x].dist && dist2 <= seg_r2) {
+                    int rx = x - x0;
+                    if (dist2 < drow[rx] && dist2 <= seg_r2) {
                         float t_along = std::clamp(along * inv_half, -1.f, 1.f);
-                        srow[x] = {(u_base + t_along * .5f) * inv_count, across * inv_L, dist2};
+                        urow[rx] = (u_base + t_along * .5f) * inv_count;
+                        vrow[rx] = across * inv_L;
+                        drow[rx] = dist2;
                     }
                 }
             }
         }
+        const uint32_t water_rgb = pal[Water];
         for (int y = y0; y <= y1; y++) {
-            const Sample *srow = &samples_buf[(y - y0) * stride - x0];
-            Cell *grow = &grid[y * cols];
-            for (int x = x0; x <= x1; x++) {
-                auto [fu, fv, fd2] = srow[x];
+            size_t row_off = size_t(y - y0) * size_t(row_stride);
+            const float *urow = su + row_off;
+            const float *vrow = sv + row_off;
+            const float *drow = sd + row_off;
+            Cell *grow = &grid[y * cols + x0];
+            for (int rx = 0; rx < stride; rx++) {
+                float fd2 = drow[rx];
+                if (fd2 >= 1e19f)
+                    continue;
+                float fu = urow[rx];
                 if (fu <= 0.f || fu >= 1.f)
                     continue;
-                double u = fu, v = fv;
+                double u = fu, v = vrow[rx];
                 double idx = u * 512.0;
                 int ii = int(idx);
                 double bhalf = body_half_lut[ii] + (body_half_lut[ii + 1] - body_half_lut[ii]) * (idx - ii);
@@ -787,11 +1077,72 @@ struct Pond {
                     light *= .87;
                 }
                 if (dd > .96 && role == Ivory)
-                    grow[x] = ink(mark, Silk, depth * .76);
+                    grow[rx] = {mix(water_rgb, pal[Silk], depth * .76), mark};
                 else
-                    grow[x] = ink(mark, role, depth * light);
+                    grow[rx] = {mix(water_rgb, pal[role], depth * light), mark};
             }
         }
+    }
+
+    void fish(int id, double t) {
+        double L = sizes[id] * unit;
+        double beat = tailBeat(id, t);
+        double depth = .91 + .085 * fsin(t * .66 + id * 2.);
+        constexpr int count = spine_count;
+        Vec spine[count + 1];
+        Vec spine_dir[count + 1];
+        buildSpine(id, t, beat, L, spine, spine_dir);
+        double seg_len = L * .758 / count;
+        Ink fins = id == 1 ? Honey : Fin;
+        for (double side : {-1., 1.}) {
+            for (int k : {12, 25}) {
+                double fk = k == 12 ? 1 : .66;
+                Vec dir = spine_dir[k], n = dir.normal() * side;
+                Vec root = spine[k] + n * (L * .064 * fk);
+                double ang = .79 + .19 * fsin(beat + side * .6 + k * .4);
+                fin(root, dir * fcos(ang) + n * fsin(ang), L * .154 * fk, L * .048 * fk, -.24 * side,
+                    -.69 * side, fins, .71 * depth);
+            }
+        }
+        Vec last = spine_dir[count];
+        fin(spine[count] - last * (L * .012), last, L * .265, L * .098, .48 * fsin(beat - 5.6),
+            1.02 * fsin(beat - 7.4), fins, .93 * depth, true);
+
+        // A cell belongs to its closest spine segment. Interpolate in fish space,
+        // so the pattern swims with the body instead of crawling across the grid.
+        double radius = .118 * L;
+        const auto &seg_max_half = lut().seg_max_half;
+        int x0 = cols, y0 = rows, x1 = 0, y1 = 0;
+        for (int i = 0; i <= count; i++) {
+            double r_i = (i == 0 ? radius : std::min(radius, L * seg_max_half[i] * 1.12 + seg_len));
+            x0 = std::min(x0, int((spine[i].x - r_i) / cw));
+            x1 = std::max(x1, int((spine[i].x + r_i) / cw));
+            y0 = std::min(y0, int((spine[i].y - r_i) / ch));
+            y1 = std::max(y1, int((spine[i].y + r_i) / ch));
+        }
+        x0 = std::max(0, x0);
+        y0 = std::max(0, y0);
+        x1 = std::min(cols - 1, x1);
+        y1 = std::min(rows - 1, y1);
+        if (x1 < x0 || y1 < y0)
+            return;
+        int stride = x1 - x0 + 1;
+        int row_stride = stride + 8;
+        size_t box_cells = size_t(row_stride) * size_t(y1 - y0 + 1);
+        if (sample_d2.size() < box_cells) {
+            sample_u.resize(box_cells);
+            sample_v.resize(box_cells);
+            sample_d2.resize(box_cells);
+        }
+        std::fill_n(sample_d2.data(), box_cells, 1e20f);
+#if defined(__x86_64__)
+        if (useAvx2())
+            fishBodyAvx2(id, L, depth, spine, spine_dir, x0, y0, x1, y1, stride, row_stride);
+        else
+            fishBodyPortable(id, L, depth, spine, spine_dir, x0, y0, x1, y1, stride, row_stride);
+#else
+        fishBodyPortable(id, L, depth, spine, spine_dir, x0, y0, x1, y1, stride, row_stride);
+#endif
         for (int side : {-1, 1}) {
             Vec eye = spine[4] + spine_dir[4].normal() * (L * .059 * side);
             int x = int(eye.x / cw), y = int(eye.y / ch);
