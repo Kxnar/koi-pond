@@ -868,9 +868,12 @@ struct VkOutput {
 
     template <class PondT>
     bool render(double t, const uint32_t *colors, PondT &pond) {
-        if (!ctx || !swapchain)
+        // A configure can request a still frame before the next animation tick
+        // recreates the swapchain. Its grid and atlas still have the old size.
+        if (!ctx || !swapchain || pond.w != width || pond.h != height)
             return false;
-        vkWaitForFences(ctx->device, 1, &in_flight, VK_TRUE, ~0ULL);
+        if (vkWaitForFences(ctx->device, 1, &in_flight, VK_TRUE, ~0ULL) != VK_SUCCESS)
+            return false;
 
         // Reuse the mapped lily grid. ASCII leaves the high bit free to flag
         // marks on the water, below the fish. Clear it once on switching off.
