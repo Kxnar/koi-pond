@@ -120,12 +120,14 @@ clean:
 build/test-fuzz_replay: tests/fuzz_replay.cpp build/config.o | build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -MF $@.d $< build/config.o -o $@ -ldl
 
+build/test-vulkan: tests/vulkan.cpp $(SPV_HDRS) | build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -MF $@.d $< -o $@ -ldl
 build/test-%: tests/%.cpp | build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -MF $@.d $< -o $@ -ldl
 
 -include $(wildcard build/*.d)
 
-.PHONY: test
+.PHONY: test test-vulkan sanitize fuzz
 test: build/test-effects build/test-music build/test-weather build/test-damage build/test-golden build/test-fuzz_replay libpond.so
 	./build/test-effects
 	./build/test-music
@@ -135,6 +137,62 @@ test: build/test-effects build/test-music build/test-weather build/test-damage b
 	./build/test-fuzz_replay
 	PYTHONPATH=python python3 -B tests/config.py
 	XDG_CONFIG_HOME="$(CURDIR)/build/test-config" python3 tests/terminal.py ./python/terminal.py
+
+test-vulkan: build/test-vulkan
+	./build/test-vulkan --allow-skip
+
+SAN_CXXFLAGS := -std=c++17 -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra
+SAN_STRICT := $(SAN_CXXFLAGS) -fsanitize=float-divide-by-zero -D_GLIBCXX_ASSERTIONS
+SAN_TESTS := build/san-effects build/san-music build/san-weather build/san-damage build/san-golden build/san-fuzz_replay
+
+build/san-config.o: src/config.cpp | build
+	$(CXX) $(CPPFLAGS) $(SAN_STRICT) -c $< -o $@
+
+build/san-fuzz_replay: tests/fuzz_replay.cpp build/san-config.o | build
+	$(CXX) $(CPPFLAGS) $(SAN_STRICT) $< build/san-config.o -o $@ -ldl
+
+# Golden compiles the frozen 581a892 reference beside live code, so keep libstdc++
+# assertions off for that binary while still running full ASan and UBSan.
+build/san-golden: tests/golden.cpp | build
+	$(CXX) $(CPPFLAGS) $(SAN_CXXFLAGS) $< -o $@ -ldl
+
+build/san-%: tests/%.cpp | build
+	$(CXX) $(CPPFLAGS) $(SAN_STRICT) $< -o $@ -ldl
+
+sanitize: $(SAN_TESTS)
+	LSAN_OPTIONS=suppressions=$(CURDIR)/tests/lsan.supp ./build/san-effects
+	LSAN_OPTIONS=suppressions=$(CURDIR)/tests/lsan.supp ./build/san-music
+	LSAN_OPTIONS=suppressions=$(CURDIR)/tests/lsan.supp ./build/san-weather
+	LSAN_OPTIONS=suppressions=$(CURDIR)/tests/lsan.supp ./build/san-damage
+	LSAN_OPTIONS=suppressions=$(CURDIR)/tests/lsan.supp ./build/san-golden
+	LSAN_OPTIONS=suppressions=$(CURDIR)/tests/lsan.supp ./build/san-fuzz_replay
+
+CLANGXX ?= clang++
+FUZZ_TIME ?= 20
+FUZZ_FLAGS := -std=c++17 -O1 -g -fno-omit-frame-pointer -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all -Wall -Wextra
+
+build/fuzz-config.o: src/config.cpp | build
+	$(CLANGXX) $(CPPFLAGS) $(FUZZ_FLAGS) -c $< -o $@
+
+build/fuzz-config: tests/fuzz_config.cpp build/fuzz-config.o | build
+	$(CLANGXX) $(CPPFLAGS) $(FUZZ_FLAGS) $< build/fuzz-config.o -o $@
+
+build/fuzz-json: tests/fuzz_json.cpp | build
+	$(CLANGXX) $(CPPFLAGS) $(FUZZ_FLAGS) $< -o $@
+
+build/fuzz-weather_reply: tests/fuzz_weather_reply.cpp | build
+	$(CLANGXX) $(CPPFLAGS) $(FUZZ_FLAGS) $< -o $@
+
+# Default libFuzzer -max_len (4096) missed the 40,000-bracket JSON stack overflow.
+fuzz: build/fuzz-config build/fuzz-json build/fuzz-weather_reply
+	rm -rf build/fuzz-work
+	mkdir -p build/fuzz-work/config build/fuzz-work/json build/fuzz-work/weather_reply
+	cp tests/corpus/config/* build/fuzz-work/config/
+	cp tests/corpus/json/* build/fuzz-work/json/
+	cp tests/corpus/weather_reply/* build/fuzz-work/weather_reply/
+	./build/fuzz-config build/fuzz-work/config -max_total_time=$(FUZZ_TIME) -max_len=65536
+	./build/fuzz-json build/fuzz-work/json -max_total_time=$(FUZZ_TIME) -max_len=65536
+	./build/fuzz-weather_reply build/fuzz-work/weather_reply -max_total_time=$(FUZZ_TIME) -max_len=65536
 
 # These need a GPU, and are safe to run in a live session: nothing appears in it.
 .PHONY: test-gpu

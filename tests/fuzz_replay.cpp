@@ -57,6 +57,44 @@ int main() {
     ok &= replay_dir("config", "tests/corpus/config", fuzz_config, total);
     ok &= replay_dir("json", "tests/corpus/json", fuzz_json, total);
     ok &= replay_dir("weather_reply", "tests/corpus/weather_reply", fuzz_weather_reply, total);
+
+    // Semantic checks on the weather reply seeds (covers WMO codes, geocoding, and wrap rejection).
+    auto check_weather_seed = [](const char *file, const char *place, const char *coords,
+                                 const char *want_status, koi::Weather::Mode want_mode,
+                                 const char *want_coords) -> bool {
+        std::string raw;
+        if (!koi::read_file_str(std::string("tests/corpus/weather_reply/") + file, raw) ||
+            raw.size() < 2) {
+            std::fprintf(stderr, "FAIL: missing weather seed %s\n", file);
+            return false;
+        }
+        koi::LocalWeather lw;
+        lw.place = place;
+        lw.coords = coords;
+        lw.parseReply(raw.substr(1));
+        if (std::string(lw.status) != want_status || lw.mode != want_mode ||
+            (want_coords && lw.coords != want_coords)) {
+            std::fprintf(stderr,
+                         "FAIL: %s parsed mode=%s status=%s coords=%s (expected %s %s)\n", file,
+                         koi::Weather::names[lw.mode], lw.status, lw.coords.c_str(),
+                         koi::Weather::names[want_mode], want_status);
+            return false;
+        }
+        return true;
+    };
+    ok &= check_weather_seed("nearby_ok.bin", "@nearby", "", "waiting", koi::Weather::Clear,
+                             "latitude=48.86&longitude=2.35");
+    ok &= check_weather_seed("geocode_ok.bin", "Paris, FR", "", "waiting", koi::Weather::Clear,
+                             "latitude=48.85&longitude=2.35");
+    ok &= check_weather_seed("geocode_empty.bin", "Nowhere", "", "unknown-city",
+                             koi::Weather::Clear, "");
+    ok &= check_weather_seed("forecast_snow.bin", "Paris, FR", "latitude=48.85&longitude=2.35",
+                             "updated", koi::Weather::Snow, nullptr);
+    ok &= check_weather_seed("forecast_breeze.bin", "Paris, FR", "latitude=48.85&longitude=2.35",
+                             "updated", koi::Weather::Breeze, nullptr);
+    ok &= check_weather_seed("code_wrap.bin", "Paris, FR", "latitude=48.85&longitude=2.35",
+                             "unavailable", koi::Weather::Clear, nullptr);
+
     if (ok)
         std::printf("[PASS] fuzz corpus replay (%d total seeds)\n", total);
     return ok ? 0 : 1;

@@ -26,3 +26,27 @@ jobs:
           name: koi-pond-linux-x86_64
           path: build/koi-pond-linux-*.tar.gz*
           if-no-files-found: error
+
+  sanitize:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Install sanitizer build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libcairo2
+      - name: Run unit, golden, damage and fuzz replay under ASan and UBSan
+        run: make -j2 sanitize
+
+  vulkan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Install Vulkan test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential glslc libvulkan1 mesa-vulkan-drivers
+      - name: Compare Vulkan compute shader against CPU grid
+        run: make -j2 test-vulkan

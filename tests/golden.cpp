@@ -177,6 +177,17 @@ static bool fail_scene(const std::string &scene, double t, int w, int h, const c
     return false;
 }
 
+static uint64_t g_ref_digest = 14695981039346656037ull;
+
+static uint64_t fnv1a_bytes(uint64_t h, const void *data, size_t bytes) {
+    const auto *p = static_cast<const uint8_t *>(data);
+    for (size_t i = 0; i < bytes; i++) {
+        h ^= uint64_t(p[i]);
+        h *= 1099511628211ull;
+    }
+    return h;
+}
+
 static bool compare_cells_and_pixels(koi::Pond &live, koi_ref::Pond &ref, double t,
                                      const uint32_t *colors, const std::string &scene,
                                      bool check_pixels = true, bool include_lilies = true) {
@@ -223,6 +234,8 @@ static bool compare_cells_and_pixels(koi::Pond &live, koi_ref::Pond &ref, double
         return fail_scene(scene, t, live.w, live.h, buf);
     }
 
+    g_ref_digest = fnv1a_bytes(g_ref_digest, live.grid.data(), live.grid.size() * sizeof(koi::Cell));
+
     if (!check_pixels || !include_lilies)
         return true;
 
@@ -250,6 +263,7 @@ static bool compare_cells_and_pixels(koi::Pond &live, koi_ref::Pond &ref, double
             }
         }
     }
+    g_ref_digest = fnv1a_bytes(g_ref_digest, act_px.data(), act_px.size() * sizeof(uint32_t));
     return true;
 }
 
@@ -307,6 +321,7 @@ static bool run_reference_suite(bool exhaustive) {
     const double densities[] = {0.25, 1.0, 2.0};
 
     int cases = 0;
+    g_ref_digest = 14695981039346656037ull;
 
     // 1. All sizes (full grid + pixel equality).
     for (const auto &sz : sizes) {
@@ -411,15 +426,75 @@ static bool run_reference_suite(bool exhaustive) {
             cases++;
         }
 
+        // Overlapping steered fish (exercises fish 2 -> 1 -> 0 draw z-order).
+        {
+            koi::Pond live_ov(960, 540);
+            koi_ref::Pond ref_ov(960, 540);
+            koi::EffectFrame ov{};
+            // Fish 1 swims left across (480, 270); fish 2 swims up across (480, 270);
+            // fish 0 overlaps fish 1's tail to exercise both 2->1 and 1->0 ordering.
+            const koi::Vec heads[3] = {{560.0, 210.0}, {410.0, 270.0}, {480.0, 200.0}};
+            const koi::Vec backs[3] = {{0.0, 1.0}, {1.0, 0.0}, {0.0, 1.0}};
+            for (int f = 0; f < 3; f++) {
+                ov.fish[f].active = true;
+                ov.fish[f].head = heads[f];
+                ov.fish[f].phase = 0.5 * f;
+                for (int s = 0; s < koi::segments; s++)
+                    ov.fish[f].back[s] = backs[f];
+            }
+            auto rov = to_ref_effects(ov);
+            live_ov.effects = &ov;
+            ref_ov.effects = &rov;
+            if (!compare_cells_and_pixels(live_ov, ref_ov, 3.0, kPalRef, "fx_overlap", true))
+                return false;
+            cases++;
+        }
+
+        // Fixed-point snow palette (Water == 0x487bb6, Wave == frost(pal)) switching
+        // Clear -> Snow on the same Pond ensures resolveLilies() checks snow state.
+        {
+            uint32_t snow_fixed[koi::Eye + 1];
+            std::memcpy(snow_fixed, kPalRef, sizeof snow_fixed);
+            snow_fixed[koi::Water] = 0x487bb6;
+            snow_fixed[koi::Wave] = koi::Weather::frost(snow_fixed);
+            koi::Pond live_sp(640, 360);
+            koi_ref::Pond ref_sp(640, 360);
+            live_sp.weather = {koi::Weather::Clear, 1.0};
+            ref_sp.weather = {koi_ref::Weather::Clear, 1.0};
+            if (!compare_cells_and_pixels(live_sp, ref_sp, 1.0, snow_fixed, "snow_cache_clear", false))
+                return false;
+            live_sp.weather = {koi::Weather::Snow, 1.0};
+            ref_sp.weather = {koi_ref::Weather::Snow, 1.0};
+            if (!compare_cells_and_pixels(live_sp, ref_sp, 1.0, snow_fixed, "snow_cache_snow", false))
+                return false;
+            cases += 2;
+        }
+
         // Fixed terminal cell size (6x12), 80x24 cells.
         koi::Pond live_term(80 * 6, 24 * 12, true, true, {6, 12});
         koi_ref::Pond ref_term(80 * 6, 24 * 12, true, true, {6, 12});
         if (!compare_cells_and_pixels(live_term, ref_term, 14.3, kPalRef, "terminal_80x24", true))
             return false;
         cases++;
+
+        // Regression for zero-length spine direction (commit 218c719): must stay finite.
+        koi::Pond live_deg(320, 180);
+        koi::EffectFrame deg{};
+        deg.fish[0].active = true;
+        deg.fish[0].head = {160, 90};
+        live_deg.effects = &deg;
+        koi::Vec sp[koi::segments + 1], dir[koi::segments + 1];
+        live_deg.buildSpine(0, 0.0, 0.0, koi::sizes[0] * live_deg.unit, sp, dir);
+        for (int i = 1; i <= koi::segments; i++) {
+            if (!std::isfinite(dir[i].x) || !std::isfinite(dir[i].y))
+                return fail_scene("zero_dir_spine", 0.0, 320, 180, "non-finite spine direction");
+        }
+        live_deg.compose(0.0, kPalRef);
+        cases++;
     }
 
-    std::printf("[PASS] reference comparison (%d cases)\n", cases);
+    std::printf("[PASS] reference comparison (%d cases, hash=%016llx)\n", cases,
+                static_cast<unsigned long long>(g_ref_digest));
     return true;
 }
 
@@ -487,6 +562,13 @@ static bool run_damage_sequence(const std::string &seq_name, int init_w, int ini
         bool force_full = prev_grid[b].empty();
         pond->drawDamageWithState(st.t, st.pal, px[b].data(), prev_grid[b], prev_water[b], &damage,
                                   force_full);
+
+        if (std::strcmp(st.label, "identical") == 0 && !damage.empty()) {
+            char buf[160];
+            std::snprintf(buf, sizeof buf, "step %zu (identical): expected empty damage, got %zu rects",
+                          idx, damage.size());
+            return fail_scene(seq_name + "_identical", st.t, w, h, buf);
+        }
 
         // 1. Validate every reported damage rectangle is strictly within the screen.
         for (size_t r = 0; r < damage.size(); r++) {
@@ -619,7 +701,10 @@ static std::vector<DamageStep> build_rich_sequence(const std::vector<int> &slot_
 }
 
 static bool run_damage_suite(bool exhaustive) {
-    int anim_frames = exhaustive ? 40 : 12;
+    // tests/damage.cpp covers long steady playback across weather modes; keep
+    // this suite focused on transitions (identical frames, skips, same-water
+    // palette changes, effects, resizes, and non-multiple sizes).
+    int anim_frames = exhaustive ? 20 : 4;
 
     // 1. Single buffer: MUST be 100% exact on both buffer and screen!
     DamageSummary single_sum;
