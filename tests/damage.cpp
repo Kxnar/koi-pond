@@ -4,6 +4,7 @@
 #undef NDEBUG
 #include <cassert>
 #include <cstdio>
+#include <malloc.h>
 #include <random>
 #include <thread>
 
@@ -111,7 +112,35 @@ static void playback(int w, int h, const char *mode, const std::vector<int> &ord
     std::printf("%dx%d %-6s cover costs %.1f%% more than the best\n", w, h, mode, 100 * (cost / best - 1));
 }
 
+// Rebuilding the same glyph size must not strand a fresh font cache on
+// every resize. Measure live allocations after destroying each pond.
+static void resizeGlyphs() {
+    // A tiny font can have different hinting settings from a larger one.
+    // It should look the same after a resize as it does on a cold start.
+    Pond cold(800, 600, false, false), large(2560, 1440, false, false), small(800, 600, false, false);
+    cold.prepareGlyphs();
+    large.prepareGlyphs(true);
+    small.prepareGlyphs(true);
+    assert(cold.glyph_buf == small.glyph_buf);
+#ifdef __GLIBC__
+#if __GLIBC_PREREQ(2, 33)
+    auto draw = [](int width) {
+        Pond pond(width, 600, false, false);
+        pond.prepareGlyphs(true);
+    };
+    draw(800);
+    draw(801);
+    const auto before = mallinfo2().uordblks;
+    for (int i = 0; i < 48; ++i)
+        draw(800 + i % 2);
+    // Allow for lazy font setup and allocator caches after warmup.
+    assert(mallinfo2().uordblks < before + 4 * 1024 * 1024);
+#endif
+#endif
+}
+
 int main() {
+    resizeGlyphs();
     randomMasks();
     std::vector<std::thread> modes;
     for (const char *mode : Weather::names)

@@ -88,7 +88,11 @@ bool App::render_output_shm(Output &o, bool is_animation) {
         slot_idx = 1;
         o.slot1_idle_frames = 0;
     } else {
-        return false; // Both busy; drop frame cleanly
+        // Animation gets another tick. A paused resize or palette change
+        // has to wait for a buffer release and the next call to settle().
+        if (!is_animation)
+            o.needs_static_redraw = true;
+        return false;
     }
 
     ShmBuffer &buf = o.slots[slot_idx];
@@ -144,8 +148,10 @@ bool App::render_output_shm(Output &o, bool is_animation) {
 bool App::render_output(Output &o, bool is_animation) {
     if (!o.configured || o.width < 8 || o.height < 8 || !has_cfg)
         return false;
-    if (!o.pond || o.pond->w != o.width || o.pond->h != o.height)
+    if (!o.pond || o.pond->w != o.width || o.pond->h != o.height) {
         o.pond = std::make_unique<Pond>(o.width, o.height, true);
+        o.pond->prepareGlyphs(true);
+    }
     o.pond->weather = cfg.weather;
     if (is_animation && ensure_vk(o)) {
         if (o.vk_out.render(current_t(), cfg.colors, *o.pond)) {
@@ -173,7 +179,7 @@ bool App::render_output(Output &o, bool is_animation) {
 // Leave a still frame behind in ordinary shared memory, so that everything the
 // animation needed can be freed.
 void App::settle(Output &o) {
-    if (o.vk_out.swapchain || !o.still) {
+    if (o.vk_out.swapchain || !o.still || o.needs_static_redraw) {
         o.vk_out.destroy();
         render_output(o, false);
         if (display)
