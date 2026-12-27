@@ -6,7 +6,7 @@ An animated ASCII pond for your terminal or Wayland desktop. The koi can follow 
 
 ## Run it
 
-[Download v1.1.0 for Linux x86-64](https://github.com/Kxnar/koi-pond/releases/download/v1.1.0/koi-pond-linux-x86_64.tar.gz). For the renderer improvements and stale-frame fix below, [build from source](integration/README.md#build-from-source). They aren’t in v1.1.0.
+[Download v1.2.0 for Linux x86-64](https://github.com/Kxnar/koi-pond/releases/download/v1.2.0/koi-pond-linux-x86_64.tar.gz).
 
 With Python 3.11+ and a truecolour terminal, run
 
@@ -27,13 +27,13 @@ For wallpaper on Sway, Hyprland or another Wayland desktop with layer-shell, sto
 
 Open **Koi Pond** from the app menu to change colours, add weather or turn on [interactions](INTERACTIONS.md). The wallpaper freezes on battery and resumes on mains power.
 
-[Start at login](integration/README.md#start-at-login) · [Hyprlock](integration/README.md#hyprland-and-hyprlock) · [Uninstall](integration/README.md#uninstall)
+[Build from source](integration/README.md#build-from-source) · [Start at login](integration/README.md#start-at-login) · [Hyprlock](integration/README.md#hyprland-and-hyprlock) · [Uninstall](integration/README.md#uninstall)
 
 ## What it costs
 
-Median CPU time to draw a frame fell **42.7–52.7%** across five scenes with one or two buffers. That measures the renderer in isolation.
+The benchmarks compare [`581a892`](https://github.com/Kxnar/koi-pond/commit/581a8922f0f3a0279e9d59029f8491f1f49c2b4f) (before) with [`622d19f`](https://github.com/Kxnar/koi-pond/commit/622d19f785d118513119ed187e187736f79816a1) (after). Median CPU time to draw a frame fell **42.7–52.7%** across five scenes with one or two buffers. That measures the renderer in isolation.
 
-The wallpaper ran at a median 30 fps in all five configurations on a Ryzen 7 5700U with integrated Radeon graphics. These are medians of eight five-second runs at 1920×1080 in headless Sway. “Before” is [`581a892`](https://github.com/Kxnar/koi-pond/commit/581a8922f0f3a0279e9d59029f8491f1f49c2b4f). The other columns use [`622d19f`](https://github.com/Kxnar/koi-pond/commit/622d19f785d118513119ed187e187736f79816a1).
+The wallpaper ran at a median 30 fps in all five configurations on a Ryzen 7 5700U with integrated Radeon graphics. These are medians of eight five-second runs at 1920×1080 in headless Sway.
 
 | Median | CPU before (shared) | CPU shared | CPU direct | Vulkan before | Vulkan after |
 |---|---:|---:|---:|---:|---:|
@@ -58,6 +58,6 @@ On supported AMD systems the compositor can read the CPU’s buffers directly. O
 
 ## Checking the picture
 
-The CPU renderer matched all 1,250 [benchmark frames](bench/README.md#drawing-a-frame) from the previous version. To check what a compositor sees, the test copies only the regions marked as changed. With two alternating buffers, stale pixels appeared in 115 of 625 frames before the fix and none after it.
+The CPU renderer produced identical images on both commits for all 1,250 [benchmark frames](bench/README.md#drawing-a-frame). To check what a compositor sees, the test copies only the regions marked as changed. With two alternating buffers, stale pixels appeared in 115 of 625 frames before the fix and none after it.
 
 `make test` checks the CPU output against a frozen scalar renderer and four reference images. [Screenshot tests](bench/README.md#checking-screenshots) compare eight moments on each renderer against its own earlier build. CPU and Vulkan use different rounding, so `make test-vulkan` checks their grids within tolerances.
