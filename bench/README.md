@@ -12,7 +12,7 @@ You need Python 3.11+, the build dependencies and Sway. Nothing runs in your own
 
 ## Drawing a frame
 
-The original CPU renderer (`581a892`) and the integrated renderer (`622d19f`). The frame hashes matched in all 1,250 comparisons. When the simulated compositor alternated buffers, 115 of 625 frames had stale pixels on the original build, compared with zero on the integrated build. [Raw frame data](results/frames-581a892-vs-622d19f.json).
+The original CPU renderer ([`581a892`](https://github.com/Kxnar/koi-pond/commit/581a8922f0f3a0279e9d59029f8491f1f49c2b4f)) and the integrated renderer ([`622d19f`](https://github.com/Kxnar/koi-pond/commit/622d19f785d118513119ed187e187736f79816a1)). The frame hashes matched in all 1,250 comparisons. When the simulated compositor alternated buffers, 115 of 625 frames had stale pixels on the original build, compared with zero on the integrated build. [Raw frame data](results/frames-581a892-vs-622d19f.json).
 
 <!-- frames-581a892-vs-622d19f.json -->
 `python3 bench/frames.py 581a892 622d19f --out bench/results/frames-581a892-vs-622d19f.json`, 2026-12-27 02:25 UTC. AMD Ryzen 7 5700U with Radeon Graphics, Linux 7.3.7-arch1-1, g++ (GCC) 16.2.1 20260810, governor performance, mains, load average 17.9 to 12.4.
@@ -107,7 +107,14 @@ Sway alone, without a wallpaper: 0.000% CPU and 0.000% GPU.
 
 ## Checking screenshots
 
-With a GPU, Sway and grim installed, run `python3 bench/screens.py 581a892 622d19f`. It starts a private compositor, freezes the clock at eight points and compares each renderer to its earlier version. A fallback from Vulkan, a frozen picture or a changed screenshot fails the check. Run `make test-gpu` to compare shared memory and direct buffers through resize, hotplug and pause.
+The measured commit is outside the history of `main`. To replay the comparison, fetch it first. You’ll need a GPU, Sway and grim.
+
+```sh
+git fetch origin 622d19f785d118513119ed187e187736f79816a1
+python3 bench/screens.py 581a892 622d19f
+```
+
+The test starts a private compositor, freezes the clock at eight points and compares each renderer to its earlier version. A fallback from Vulkan, a frozen picture or a changed screenshot fails the check. Run `make test-gpu` to compare shared memory and direct buffers through resize, hotplug and pause.
 
 ## How the frame benchmark works
 
