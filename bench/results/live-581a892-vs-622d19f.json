@@ -1,0 +1,3881 @@
+{
+ "kind": "live",
+ "command": "python3 bench/live.py --rounds 8 --seconds 5 --paused 3 --out bench/results/live-581a892-vs-622d19f.json shm-base=581a892,KOI_RENDERER=cpu shm-new=622d19f,KOI_RENDERER=cpu,KOI_BUFFERS=shm cpu-auto=622d19f,KOI_RENDERER=cpu vk-base=581a892,KOI_RENDERER=vulkan vk-new=622d19f,KOI_RENDERER=vulkan",
+ "harness": "1841dde2eb66ac2919ff00bb91085f7efd285ceb",
+ "harness_uncommitted": false,
+ "machine": {
+  "cpu": "AMD Ryzen 7 5700U with Radeon Graphics",
+  "threads": 16,
+  "kernel": "7.3.7-arch1-1",
+  "compiler": "g++ (GCC) 16.2.1 20260810",
+  "python": "3.14.10",
+  "governor": "performance",
+  "boost": "1"
+ },
+ "before": {
+  "time": "2026-12-27T02:26:34+00:00",
+  "load": [
+   10.70263671875,
+   14.46630859375,
+   7.982421875
+  ],
+  "on_ac": true,
+  "available_mb": 6907,
+  "gpu_busy_percent": [
+   5
+  ],
+  "cgroup": {
+   "quota": false,
+   "nr_throttled": 0,
+   "weights": [
+    null,
+    "100",
+    "10",
+    "100",
+    "100",
+    "100",
+    "100"
+   ]
+  }
+ },
+ "after": {
+  "time": "2026-12-27T02:35:13+00:00",
+  "load": [
+   1.2353515625,
+   4.228515625,
+   5.5166015625
+  ],
+  "on_ac": true,
+  "available_mb": 7257,
+  "gpu_busy_percent": [
+   4
+  ],
+  "cgroup": {
+   "quota": false,
+   "nr_throttled": 0,
+   "weights": [
+    null,
+    "100",
+    "10",
+    "100",
+    "100",
+    "100",
+    "100"
+   ]
+  }
+ },
+ "builds": [
+  {
+   "ref": "581a892",
+   "label": "581a892",
+   "commit": "581a8922f0f3a0279e9d59029f8491f1f49c2b4f",
+   "uncommitted": false,
+   "key": "581a8922f0f3",
+   "flags": "-std=c++17 -O2 -fno-math-errno -fno-trapping-math -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections -Wall -Wextra -fPIC -fvisibility=hidden -fvisibility-inlines-hidden -O3"
+  },
+  {
+   "ref": "622d19f",
+   "label": "622d19f",
+   "commit": "622d19f785d118513119ed187e187736f79816a1",
+   "uncommitted": false,
+   "key": "622d19f785d1",
+   "flags": "-std=c++17 -O2 -fno-math-errno -fno-trapping-math -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections -Wall -Wextra -fPIC -fvisibility=hidden -fvisibility-inlines-hidden -O3"
+  }
+ ],
+ "renderer": "AMD Radeon Graphics (radeonsi, renoir, ACO, DRM 3.64, 7.3.7-arch1-1)",
+ "direct_scanout": false,
+ "idle_compositor": [
+  {
+   "seconds": 2.000076781,
+   "load": 9.92529296875,
+   "compositor": {
+    "cpu_percent": 0.0,
+    "gpu_percent": 0.0,
+    "cpu_ns": 0,
+    "gpu_ns": 0,
+    "user_instructions": 0,
+    "user_instructions_per_s": 0.0,
+    "voluntary_per_s": 0.0,
+    "involuntary_per_s": 0.0,
+    "run_queue_percent": 0.0,
+    "Rss": 87148,
+    "Pss": 69764,
+    "SwapPss": 0
+   }
+  },
+  {
+   "seconds": 2.000117234,
+   "load": 5.61279296875,
+   "compositor": {
+    "cpu_percent": 0.0,
+    "gpu_percent": 0.0,
+    "cpu_ns": 0,
+    "gpu_ns": 0,
+    "user_instructions": 0,
+    "user_instructions_per_s": 0.0,
+    "voluntary_per_s": 0.0,
+    "involuntary_per_s": 0.0,
+    "run_queue_percent": 0.0,
+    "Rss": 90664,
+    "Pss": 73153,
+    "SwapPss": 0
+   }
+  },
+  {
+   "seconds": 2.000087028,
+   "load": 4.9365234375,
+   "compositor": {
+    "cpu_percent": 0.0,
+    "gpu_percent": 0.0,
+    "cpu_ns": 0,
+    "gpu_ns": 0,
+    "user_instructions": 0,
+    "user_instructions_per_s": 0.0,
+    "voluntary_per_s": 0.0,
+    "involuntary_per_s": 0.0,
+    "run_queue_percent": 0.0,
+    "Rss": 90804,
+    "Pss": 57905,
+    "SwapPss": 0
+   }
+  },
+  {
+   "seconds": 2.000108977,
+   "load": 2.22314453125,
+   "compositor": {
+    "cpu_percent": 0.0,
+    "gpu_percent": 0.0,
+    "cpu_ns": 0,
+    "gpu_ns": 0,
+    "user_instructions": 0,
+    "user_instructions_per_s": 0.0,
+    "voluntary_per_s": 0.0,
+    "involuntary_per_s": 0.0,
+    "run_queue_percent": 0.0,
+    "Rss": 90812,
+    "Pss": 73494,
+    "SwapPss": 0
+   }
+  },
+  {
+   "seconds": 2.000116077,
+   "load": 2.466796875,
+   "compositor": {
+    "cpu_percent": 0.0,
+    "gpu_percent": 0.0,
+    "cpu_ns": 0,
+    "gpu_ns": 0,
+    "user_instructions": 0,
+    "user_instructions_per_s": 0.0,
+    "voluntary_per_s": 0.0,
+    "involuntary_per_s": 0.0,
+    "run_queue_percent": 0.0,
+    "Rss": 90820,
+    "Pss": 73496,
+    "SwapPss": 0
+   }
+  },
+  {
+   "seconds": 2.000103046,
+   "load": 2.966796875,
+   "compositor": {
+    "cpu_percent": 0.0,
+    "gpu_percent": 0.0,
+    "cpu_ns": 0,
+    "gpu_ns": 0,
+    "user_instructions": 0,
+    "user_instructions_per_s": 0.0,
+    "voluntary_per_s": 0.0,
+    "involuntary_per_s": 0.0,
+    "run_queue_percent": 0.0,
+    "Rss": 90772,
+    "Pss": 73340,
+    "SwapPss": 0
+   }
+  },
+  {
+   "seconds": 2.000241067,
+   "load": 2.2548828125,
+   "compositor": {
+    "cpu_percent": 0.0,
+    "gpu_percent": 0.0,
+    "cpu_ns": 0,
+    "gpu_ns": 0,
+    "user_instructions": 0,
+    "user_instructions_per_s": 0.0,
+    "voluntary_per_s": 0.0,
+    "involuntary_per_s": 0.0,
+    "run_queue_percent": 0.0,
+    "Rss": 90804,
+    "Pss": 73480,
+    "SwapPss": 0
+   }
+  },
+  {
+   "seconds": 2.000108478,
+   "load": 1.19091796875,
+   "compositor": {
+    "cpu_percent": 0.0,
+    "gpu_percent": 0.0,
+    "cpu_ns": 0,
+    "gpu_ns": 0,
+    "user_instructions": 0,
+    "user_instructions_per_s": 0.0,
+    "voluntary_per_s": 0.0,
+    "involuntary_per_s": 0.0,
+    "run_queue_percent": 0.0,
+    "Rss": 90804,
+    "Pss": 73292,
+    "SwapPss": 0
+   }
+  },
+  {
+   "seconds": 2.000076905,
+   "load": 1.2353515625,
+   "compositor": {
+    "cpu_percent": 0.0,
+    "gpu_percent": 0.0,
+    "cpu_ns": 0,
+    "gpu_ns": 0,
+    "user_instructions": 0,
+    "user_instructions_per_s": 0.0,
+    "voluntary_per_s": 0.0,
+    "involuntary_per_s": 0.0,
+    "run_queue_percent": 0.0,
+    "Rss": 90804,
+    "Pss": 73297,
+    "SwapPss": 0
+   }
+  }
+ ],
+ "results": [
+  {
+   "name": "shm-base",
+   "build": "581a892",
+   "env": {
+    "KOI_RENDERER": "cpu"
+   },
+   "moving": [
+    {
+     "seconds": 5.000076413,
+     "load": 9.29052734375,
+     "compositor": {
+      "cpu_percent": 3.36916567486055,
+      "gpu_percent": 5.764236018314498,
+      "cpu_ns": 168546501,
+      "gpu_ns": 288362730,
+      "user_instructions": 173193117,
+      "user_instructions_per_s": 34620493.54074144,
+      "voluntary_per_s": 133.5300737454554,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.0005635648756146145,
+      "user_instructions_per_frame": 1154620.78,
+      "cpu_us_per_frame": 1123.6433399999999,
+      "gpu_us_per_frame": 1922.4181999999998,
+      "Rss": 98296,
+      "Pss": 76876,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 2.8872612347349205,
+      "gpu_percent": 0.0,
+      "cpu_ns": 144445360,
+      "gpu_ns": 0,
+      "user_instructions": 551845010,
+      "user_instructions_per_s": 110306118.86424766,
+      "voluntary_per_s": 59.9658147842531,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.0003720878807362905,
+      "Rss": 13680,
+      "Pss": 5359,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 3678966.7333333334,
+      "cpu_us_per_frame": 962.9690666666665,
+      "gpu_us_per_frame": 0.0
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 29.999049658293853,
+      "interval_ms": {
+       "p50": 33.338918,
+       "p95": 33.815663,
+       "p99": 33.84623292,
+       "max": 33.933121
+      },
+      "damage_share": 0.37512932098765434,
+      "rectangles": 35.5,
+      "buffers_seen": 1,
+      "other_buffer_share": 0.0,
+      "buffer_held_ms": {
+       "p50": 1.1997870000000002,
+       "p95": 1.4801305499999997,
+       "max": 1.919614
+      }
+     }
+    },
+    {
+     "seconds": 5.000084619,
+     "load": 4.9365234375,
+     "compositor": {
+      "cpu_percent": 4.341966684481517,
+      "gpu_percent": 3.395214456563373,
+      "cpu_ns": 217222026,
+      "gpu_ns": 169857444,
+      "user_instructions": 172519047,
+      "user_instructions_per_s": 34484162.048672765,
+      "voluntary_per_s": 133.92369697364927,
+      "involuntary_per_s": 12.992597467592839,
+      "run_queue_percent": 0.27902936302041914,
+      "user_instructions_per_frame": 1150126.98,
+      "cpu_us_per_frame": 1448.14684,
+      "gpu_us_per_frame": 1132.38296,
+      "Rss": 98904,
+      "Pss": 56961,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 2.7429951208712,
+      "gpu_percent": 0.0,
+      "cpu_ns": 137245109,
+      "gpu_ns": 0,
+      "user_instructions": 551997465,
+      "user_instructions_per_s": 110322791.41024041,
+      "voluntary_per_s": 59.958314161953844,
+      "involuntary_per_s": 4.796665132956307,
+      "run_queue_percent": 0.22031544634687367,
+      "Rss": 13528,
+      "Pss": 5277,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 3679983.1,
+      "cpu_us_per_frame": 914.9673933333333,
+      "gpu_us_per_frame": 0.0
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 29.998415815873827,
+      "interval_ms": {
+       "p50": 33.345631,
+       "p95": 33.844765599999995,
+       "p99": 34.0135272,
+       "max": 37.306323
+      },
+      "damage_share": 0.37138171296296296,
+      "rectangles": 35.593333333333334,
+      "buffers_seen": 1,
+      "other_buffer_share": 0.0,
+      "buffer_held_ms": {
+       "p50": 1.5050135,
+       "p95": 2.4533452000000002,
+       "max": 3.625721
+      }
+     }
+    },
+    {
+     "seconds": 5.000393988,
+     "load": 3.22705078125,
+     "compositor": {
+      "cpu_percent": 3.2029702730622938,
+      "gpu_percent": 5.052087977117643,
+      "cpu_ns": 160247198,
+      "gpu_ns": 252760055,
+      "user_instructions": 173217925,
+      "user_instructions_per_s": 34622250.58915126,
+      "voluntary_per_s": 133.11797201343188,
+      "involuntary_per_s": 0.1998768348550028,
+      "run_queue_percent": 0.0018229167092445966,
+      "user_instructions_per_frame": 1154786.1666666667,
+      "cpu_us_per_frame": 1068.3146533333334,
+      "gpu_us_per_frame": 1685.0670333333333,
+      "Rss": 98912,
+      "Pss": 77345,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 2.998190510910219,
+      "gpu_percent": 0.0,
+      "cpu_ns": 150019770,
+      "gpu_ns": 0,
+      "user_instructions": 552221274,
+      "user_instructions_per_s": 110363093.05297244,
+      "voluntary_per_s": 59.95590802952609,
+      "involuntary_per_s": 0.7994121070603479,
+      "run_queue_percent": 0.00564291016662026,
+      "Rss": 13684,
+      "Pss": 5395,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 3681475.16,
+      "cpu_us_per_frame": 1000.1317999999999,
+      "gpu_us_per_frame": 0.0
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 30.001051899297888,
+      "interval_ms": {
+       "p50": 33.341053,
+       "p95": 34.185310199999996,
+       "p99": 34.411145239999996,
+       "max": 34.426948
+      },
+      "damage_share": 0.3716621527777778,
+      "rectangles": 35.89333333333333,
+      "buffers_seen": 1,
+      "other_buffer_share": 0.0,
+      "buffer_held_ms": {
+       "p50": 1.1663755,
+       "p95": 1.41487035,
+       "max": 1.613976
+      }
+     }
+    },
+    {
+     "seconds": 5.000082329,
+     "load": 2.466796875,
+     "compositor": {
+      "cpu_percent": 3.46620348667044,
+      "gpu_percent": 4.108213423944636,
+      "cpu_ns": 173401175,
+      "gpu_ns": 205518527,
+      "user_instructions": 171939779,
+      "user_instructions_per_s": 34369909.05437318,
+      "voluntary_per_s": 133.3299918878395,
+      "involuntary_per_s": 0.19989504031160343,
+      "run_queue_percent": 0.0029710399841513615,
+      "user_instructions_per_frame": 1146265.1933333334,
+      "cpu_us_per_frame": 1156.0078333333333,
+      "gpu_us_per_frame": 1370.1235133333334,
+      "Rss": 98920,
+      "Pss": 62057,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 2.7667610161946206,
+      "gpu_percent": 0.0,
+      "cpu_ns": 138433911,
+      "gpu_ns": 0,
+      "user_instructions": 551978653,
+      "user_instructions_per_s": 110319285.7776024,
+      "voluntary_per_s": 59.95845229413378,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.0001495963384738638,
+      "Rss": 13684,
+      "Pss": 5339,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 3679857.6866666665,
+      "cpu_us_per_frame": 922.89274,
+      "gpu_us_per_frame": 0.0
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 30.00229580789245,
+      "interval_ms": {
+       "p50": 33.317419,
+       "p95": 33.8311088,
+       "p99": 34.03506292,
+       "max": 34.067843
+      },
+      "damage_share": 0.3718542824074074,
+      "rectangles": 35.43333333333333,
+      "buffers_seen": 1,
+      "other_buffer_share": 0.0,
+      "buffer_held_ms": {
+       "p50": 1.235188,
+       "p95": 1.5535742499999998,
+       "max": 1.995344
+      }
+     }
+    },
+    {
+     "seconds": 5.000100817,
+     "load": 2.72998046875,
+     "compositor": {
+      "cpu_percent": 3.932073938220902,
+      "gpu_percent": 5.452976526451713,
+      "cpu_ns": 196712136,
+      "gpu_ns": 272799209,
+      "user_instructions": 173749603,
+      "user_instructions_per_s": 34730764.43705172,
+      "voluntary_per_s": 133.32646221651223,
+      "involuntary_per_s": 0.39977949690108616,
+      "run_queue_percent": 0.010746292755424491,
+      "user_instructions_per_frame": 1158330.6866666668,
+      "cpu_us_per_frame": 1311.41424,
+      "gpu_us_per_frame": 1818.661393333333,
+      "Rss": 98872,
+      "Pss": 62947,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 3.1719741509671535,
+      "gpu_percent": 0.0,
+      "cpu_ns": 158702747,
+      "gpu_ns": 0,
+      "user_instructions": 552253880,
+      "user_instructions_per_s": 110378368.69523855,
+      "voluntary_per_s": 59.960666294588215,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.0,
+      "Rss": 13600,
+      "Pss": 5356,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 3681692.533333333,
+      "cpu_us_per_frame": 1058.0183133333333,
+      "gpu_us_per_frame": 0.0
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 30.00167355375688,
+      "interval_ms": {
+       "p50": 33.318051,
+       "p95": 34.0378692,
+       "p99": 34.41932436,
+       "max": 34.558473
+      },
+      "damage_share": 0.37168186728395064,
+      "rectangles": 35.9,
+      "buffers_seen": 1,
+      "other_buffer_share": 0.0,
+      "buffer_held_ms": {
+       "p50": 1.4159435,
+       "p95": 1.6520219999999992,
+       "max": 2.29974
+      }
+     }
+    },
+    {
+     "seconds": 5.000092004,
+     "load": 2.2548828125,
+     "compositor": {
+      "cpu_percent": 3.0204040097830256,
+      "gpu_percent": 5.54171835115143,
+      "cpu_ns": 151098091,
+      "gpu_ns": 277228828,
+      "user_instructions": 173233166,
+      "user_instructions_per_s": 34628772.98786048,
+      "voluntary_per_s": 133.1313358893128,
+      "involuntary_per_s": 0.3997938014694078,
+      "run_queue_percent": 0.00469543827042768,
+      "user_instructions_per_frame": 1154887.7733333334,
+      "cpu_us_per_frame": 1007.3206066666665,
+      "gpu_us_per_frame": 1848.1921866666664,
+      "Rss": 98904,
+      "Pss": 77331,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 3.2925495412275563,
+      "gpu_percent": 0.0,
+      "cpu_ns": 164755816,
+      "gpu_ns": 0,
+      "user_instructions": 552207203,
+      "user_instructions_per_s": 110355410.6338924,
+      "voluntary_per_s": 59.953262127527374,
+      "involuntary_per_s": 0.3996884141835158,
+      "run_queue_percent": 0.0026050691615446104,
+      "Rss": 13684,
+      "Pss": 5394,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 3681381.3533333335,
+      "cpu_us_per_frame": 1098.3721066666667,
+      "gpu_us_per_frame": 0.0
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 30.002639301975396,
+      "interval_ms": {
+       "p50": 33.307882,
+       "p95": 34.1973854,
+       "p99": 34.39961392,
+       "max": 34.655383
+      },
+      "damage_share": 0.37163109567901237,
+      "rectangles": 35.82,
+      "buffers_seen": 1,
+      "other_buffer_share": 0.0,
+      "buffer_held_ms": {
+       "p50": 1.12022,
+       "p95": 1.4296167499999997,
+       "max": 1.846978
+      }
+     }
+    },
+    {
+     "seconds": 5.000329094,
+     "load": 1.845703125,
+     "compositor": {
+      "cpu_percent": 2.819843500692503,
+      "gpu_percent": 6.336891305046752,
+      "cpu_ns": 141072854,
+      "gpu_ns": 317025871,
+      "user_instructions": 173141324,
+      "user_instructions_per_s": 34608461.042596824,
+      "voluntary_per_s": 133.12382348635316,
+      "involuntary_per_s": 0.19988562085038014,
+      "run_queue_percent": 0.0015233882821870021,
+      "user_instructions_per_frame": 1154275.4933333334,
+      "cpu_us_per_frame": 940.4856933333333,
+      "gpu_us_per_frame": 2113.5058066666666,
+      "Rss": 98904,
+      "Pss": 77517,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 2.8486407495053987,
+      "gpu_percent": 0.0,
+      "cpu_ns": 142525810,
+      "gpu_ns": 0,
+      "user_instructions": 552225846,
+      "user_instructions_per_s": 110372503.60799162,
+      "voluntary_per_s": 59.96052398169984,
+      "involuntary_per_s": 0.19986841327233282,
+      "run_queue_percent": 0.0034309611690741923,
+      "Rss": 13588,
+      "Pss": 5386,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 3681505.64,
+      "cpu_us_per_frame": 950.1720666666666,
+      "gpu_us_per_frame": 0.0
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 30.000439723894804,
+      "interval_ms": {
+       "p50": 33.292935,
+       "p95": 34.0100872,
+       "p99": 34.19590332,
+       "max": 34.216179
+      },
+      "damage_share": 0.3719311342592593,
+      "rectangles": 35.8,
+      "buffers_seen": 1,
+      "other_buffer_share": 0.0,
+      "buffer_held_ms": {
+       "p50": 1.040376,
+       "p95": 1.22243465,
+       "max": 1.636929
+      }
+     }
+    },
+    {
+     "seconds": 5.000082195,
+     "load": 1.25634765625,
+     "compositor": {
+      "cpu_percent": 3.1812691177596517,
+      "gpu_percent": 4.728302209712795,
+      "cpu_ns": 159158829,
+      "gpu_ns": 236556863,
+      "user_instructions": 174052122,
+      "user_instructions_per_s": 34789564.86913681,
+      "voluntary_per_s": 133.12018225692827,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.0009618432868446915,
+      "user_instructions_per_frame": 1160347.48,
+      "cpu_us_per_frame": 1061.05886,
+      "gpu_us_per_frame": 1577.0457533333333,
+      "Rss": 98904,
+      "Pss": 77332,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 2.893235713006782,
+      "gpu_percent": 0.0,
+      "cpu_ns": 144741189,
+      "gpu_ns": 0,
+      "user_instructions": 552243819,
+      "user_instructions_per_s": 110388172.87994319,
+      "voluntary_per_s": 59.96708469087086,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.0001191545972807604,
+      "Rss": 13684,
+      "Pss": 5393,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 3681625.46,
+      "cpu_us_per_frame": 964.94126,
+      "gpu_us_per_frame": 0.0
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 30.000605607527113,
+      "interval_ms": {
+       "p50": 33.337668,
+       "p95": 33.9537648,
+       "p99": 34.124143,
+       "max": 34.198696
+      },
+      "damage_share": 0.37095945216049386,
+      "rectangles": 35.93333333333333,
+      "buffers_seen": 1,
+      "other_buffer_share": 0.0,
+      "buffer_held_ms": {
+       "p50": 1.1565775,
+       "p95": 1.4368453499999998,
+       "max": 1.530191
+      }
+     }
+    }
+   ],
+   "paused": [
+    {
+     "seconds": 3.000085031,
+     "load": 8.62646484375,
+     "compositor": {
+      "cpu_percent": 0.0,
+      "gpu_percent": 0.0,
+      "cpu_ns": 0,
+      "gpu_ns": 0,
+      "user_instructions": 0,
+      "user_instructions_per_s": 0.0,
+      "voluntary_per_s": 0.0,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.0,
+      "Rss": 90196,
+      "Pss": 72819,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 0.0,
+      "gpu_percent": 0.0,
+      "cpu_ns": 0,
+      "gpu_ns": 0,
+      "user_instructions": 0,
+      "user_instructions_per_s": 0.0,
+      "voluntary_per_s": 0.0,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.0,
+      "Rss": 5568,
+      "Pss": 1293,
+      "SwapPss": 0
+     },
+     "frames": {
+      "commits": 0
+     }
+    }
+   ],
+   "buffers": "shm",
+   "summary": {
+    "moving": {
+     "client CPU us/frame": {
+      "median": 963.9551633333333,
+      "min": 914.9673933333333,
+      "max": 1098.3721066666667
+     },
+     "compositor CPU us/frame": {
+      "median": 1095.9789966666667,
+      "min": 940.4856933333333,
+      "max": 1448.14684
+     },
+     "client GPU us/frame": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor GPU us/frame": {
+      "median": 1751.8642133333333,
+      "min": 1132.38296,
+      "max": 2113.5058066666666
+     },
+     "client CPU %": {
+      "median": 2.890248473870851,
+      "min": 2.7429951208712,
+      "max": 3.2925495412275563
+     },
+     "compositor CPU %": {
+      "median": 3.286067973961422,
+      "min": 2.819843500692503,
+      "max": 4.341966684481517
+     },
+     "client user Minstr/frame": {
+      "median": 3.681428256666667,
+      "min": 3.678966733333333,
+      "max": 3.681692533333333
+     },
+     "compositor user Minstr/frame": {
+      "median": 1.1547034733333335,
+      "min": 1.1462651933333332,
+      "max": 1.16034748
+     },
+     "client user Minstr/s": {
+      "median": 110.35925184343242,
+      "min": 110.30611886424767,
+      "max": 110.38817287994318
+     },
+     "compositor user Minstr/s": {
+      "median": 34.62137206494636,
+      "min": 34.36990905437318,
+      "max": 34.78956486913681
+     },
+     "client GPU %": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor GPU %": {
+      "median": 5.252532251784678,
+      "min": 3.395214456563373,
+      "max": 6.336891305046752
+     },
+     "client voluntary switches/s": {
+      "median": 59.95948813791681,
+      "min": 59.953262127527374,
+      "max": 59.96708469087086
+     },
+     "client involuntary switches/s": {
+      "median": 0.09993420663616641,
+      "min": 0.0,
+      "max": 4.796665132956307
+     },
+     "compositor voluntary switches/s": {
+      "median": 133.2288990529125,
+      "min": 133.11797201343188,
+      "max": 133.92369697364927
+     },
+     "compositor involuntary switches/s": {
+      "median": 0.1998903305809918,
+      "min": 0.0,
+      "max": 12.992597467592839
+     },
+     "client run queue wait %": {
+      "median": 0.0014885785211404504,
+      "min": 0.0,
+      "max": 0.22031544634687367
+     },
+     "client Pss MiB": {
+      "median": 5.24658203125,
+      "min": 5.1533203125,
+      "max": 5.2685546875
+     },
+     "client Rss MiB": {
+      "median": 13.361328125,
+      "min": 13.2109375,
+      "max": 13.36328125
+     },
+     "client swapped Pss MiB": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor Pss MiB": {
+      "median": 75.29638671875,
+      "min": 55.6259765625,
+      "max": 75.7001953125
+     },
+     "frames/s": {
+      "median": 30.0008287534125,
+      "min": 29.998415815873827,
+      "max": 30.002639301975396
+     },
+     "interval p50 ms": {
+      "median": 33.3278595,
+      "min": 33.292935,
+      "max": 33.345631
+     },
+     "interval p95 ms": {
+      "median": 33.981926,
+      "min": 33.815663,
+      "max": 34.1973854
+     },
+     "interval p99 ms": {
+      "median": 34.160023159999994,
+      "min": 33.84623292,
+      "max": 34.41932436
+     },
+     "interval max ms": {
+      "median": 34.321563499999996,
+      "min": 33.933121,
+      "max": 37.306323
+     },
+     "damaged area %": {
+      "median": 37.16720100308642,
+      "min": 37.09594521604939,
+      "max": 37.51293209876543
+     },
+     "rectangles": {
+      "median": 35.81,
+      "min": 35.43333333333333,
+      "max": 35.93333333333333
+     },
+     "second buffer %": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "buffer held p50 ms": {
+      "median": 1.18308125,
+      "min": 1.040376,
+      "max": 1.5050135
+     },
+     "buffer held max ms": {
+      "median": 1.883296,
+      "min": 1.530191,
+      "max": 3.625721
+     }
+    },
+    "paused": {
+     "client CPU %": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor CPU %": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "client user Minstr/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor user Minstr/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "client GPU %": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor GPU %": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "client voluntary switches/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "client involuntary switches/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor voluntary switches/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor involuntary switches/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "client run queue wait %": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "client Pss MiB": {
+      "median": 1.2626953125,
+      "min": 1.2626953125,
+      "max": 1.2626953125
+     },
+     "client Rss MiB": {
+      "median": 5.4375,
+      "min": 5.4375,
+      "max": 5.4375
+     },
+     "client swapped Pss MiB": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor Pss MiB": {
+      "median": 71.1123046875,
+      "min": 71.1123046875,
+      "max": 71.1123046875
+     }
+    }
+   }
+  },
+  {
+   "name": "shm-new",
+   "build": "622d19f",
+   "env": {
+    "KOI_RENDERER": "cpu",
+    "KOI_BUFFERS": "shm"
+   },
+   "moving": [
+    {
+     "seconds": 5.000091068,
+     "load": 8.17578125,
+     "compositor": {
+      "cpu_percent": 3.2660423686808104,
+      "gpu_percent": 5.840329995100919,
+      "cpu_ns": 163408741,
+      "gpu_ns": 292207162,
+      "user_instructions": 129078191,
+      "user_instructions_per_s": 25798793.754776806,
+      "voluntary_per_s": 129.1156982947322,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.004945491009791851,
+      "user_instructions_per_frame": 860521.2733333333,
+      "cpu_us_per_frame": 1089.3916066666668,
+      "gpu_us_per_frame": 1948.0477466666669,
+      "Rss": 98764,
+      "Pss": 77326,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 1.695583410815368,
+      "gpu_percent": 0.0,
+      "cpu_ns": 84838273,
+      "gpu_ns": 0,
+      "user_instructions": 186485935,
+      "user_instructions_per_s": 37271203.96903801,
+      "voluntary_per_s": 59.958201087451464,
+      "involuntary_per_s": 0.19986067029150487,
+      "run_queue_percent": 0.001315742750730064,
+      "Rss": 13676,
+      "Pss": 5474,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 1243239.5666666667,
+      "cpu_us_per_frame": 565.5884866666667,
+      "gpu_us_per_frame": 0.0
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 29.999682573157354,
+      "interval_ms": {
+       "p50": 33.336494,
+       "p95": 33.6133316,
+       "p99": 33.79971568,
+       "max": 34.250209
+      },
+      "damage_share": 0.24903591820987656,
+      "rectangles": 47.626666666666665,
+      "buffers_seen": 1,
+      "other_buffer_share": 0.0,
+      "buffer_held_ms": {
+       "p50": 1.1536565,
+       "p95": 1.4142108999999998,
+       "max": 2.459566
+      }
+     }
+    },
+    {
+     "seconds": 5.000093921,
+     "load": 4.49560546875,
+     "compositor": {
+      "cpu_percent": 3.5682081455563353,
+      "gpu_percent": 3.4305162175312924,
+      "cpu_ns": 178532713,
+      "gpu_ns": 171643397,
+      "user_instructions": 136657065,
+      "user_instructions_per_s": 27312689.32662338,
+      "voluntary_per_s": 133.9082018835811,
+      "involuntary_per_s": 0.7994519515437678,
+      "run_queue_percent": 0.020022533948297918,
+      "user_instructions_per_frame": 911047.1,
+      "cpu_us_per_frame": 1190.2180866666665,
+      "gpu_us_per_frame": 1144.2893133333332,
+      "Rss": 98904,
+      "Pss": 54670,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 1.7234664020058996,
+      "gpu_percent": 0.0,
+      "cpu_ns": 86241368,
+      "gpu_ns": 0,
+      "user_instructions": 186529437,
+      "user_instructions_per_s": 37276451.55797808,
+      "voluntary_per_s": 59.95265759255696,
+      "involuntary_per_s": 2.3981063037022783,
+      "run_queue_percent": 0.013974005242303546,
+      "Rss": 13716,
+      "Pss": 5445,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 1243529.58,
+      "cpu_us_per_frame": 574.9424533333333,
+      "gpu_us_per_frame": 0.0
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 30.000433520358534,
+      "interval_ms": {
+       "p50": 33.333138,
+       "p95": 33.579686,
+       "p99": 33.68943264,
+       "max": 33.978145
+      },
+      "damage_share": 0.2488579475308642,
+      "rectangles": 47.693333333333335,
+      "buffers_seen": 1,
+      "other_buffer_share": 0.0,
+      "buffer_held_ms": {
+       "p50": 1.175392,
+       "p95": 2.0662929999999977,
+       "max": 3.288965
+      }
+     }
+    },
+    {
+     "seconds": 5.000072365,
+     "load": 2.80419921875,
+     "compositor": {
+      "cpu_percent": 3.037249902422935,
+      "gpu_percent": 2.330971763086918,
+      "cpu_ns": 151959821,
+      "gpu_ns": 116623282,
+      "user_instructions": 128898603,
+      "user_instructions_per_s": 25763209.433117367,
+      "voluntary_per_s": 129.11725112950853,
+      "involuntary_per_s": 0.199871905773233,
+      "run_queue_percent": 0.0016358316256104481,
+      "user_instructions_per_frame": 859324.02,
+      "cpu_us_per_frame": 1013.0654733333333,
+      "gpu_us_per_frame": 777.4885466666667,
+      "Rss": 98912,
+      "Pss": 77532,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 2.0462349635615023,
+      "gpu_percent": 0.0,
+      "cpu_ns": 102374298,
+      "gpu_ns": 0,
+      "user_instructions": 186492521,
+      "user_instructions_per_s": 37275715.132418066,
+      "voluntary_per_s": 59.96334051232768,
+      "involuntary_per_s": 0.39975560341551786,
+      "run_queue_percent": 0.0011260515714810015,
+      "Rss": 13828,
+      "Pss": 5540,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 1243283.4733333334,
+      "cpu_us_per_frame": 682.49532,
+      "gpu_us_per_frame": 0.0
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 30.00024075897913,
+      "interval_ms": {
+       "p50": 33.325785,
+       "p95": 33.7490364,
+       "p99": 34.000462920000004,
+       "max": 34.07698
+      },
+      "damage_share": 0.2491440200617284,
+      "rectangles": 47.626666666666665,
+      "buffers_seen": 1,
+      "other_buffer_share": 0.0,
+      "buffer_held_ms": {
+       "p50": 1.1391499999999999,
+       "p95": 1.3736586999999996,
+       "max": 1.529228
+      }
+     }
+    },
+    {
+     "seconds": 5.000091153,
+     "load": 2.3330078125,
+     "compositor": {
+      "cpu_percent": 2.9869753627844857,
+      "gpu_percent": 3.6822092104899347,
+      "cpu_ns": 149457357,
+      "gpu_ns": 184244324,
+      "user_instructions": 129278526,
+      "user_instructions_per_s": 25836919.630466472,
+      "voluntary_per_s": 129.30598389489535,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.007855848151072284,
+      "user_instructions_per_frame": 861856.84,
+      "cpu_us_per_frame": 996.3823799999999,
+      "gpu_us_per_frame": 1228.2954933333333,
+      "Rss": 98912,
+      "Pss": 62049,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 1.719595623567578,
+      "gpu_percent": 0.0,
+      "cpu_ns": 86046458,
+      "gpu_ns": 0,
+      "user_instructions": 186553778,
+      "user_instructions_per_s": 37281843.74640936,
+      "voluntary_per_s": 59.95350640351441,
+      "involuntary_per_s": 0.19984502134504803,
+      "run_queue_percent": 0.00688242272109784,
+      "Rss": 13824,
+      "Pss": 5482,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 1243691.8533333333,
+      "cpu_us_per_frame": 573.6430533333333,
+      "gpu_us_per_frame": 0.0
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 30.000083523051327,
+      "interval_ms": {
+       "p50": 33.321567,
+       "p95": 33.6684088,
+       "p99": 33.76177124,
+       "max": 33.921611
+      },
+      "damage_share": 0.24835837191358023,
+      "rectangles": 47.873333333333335,
+      "buffers_seen": 1,
+      "other_buffer_share": 0.0,
+      "buffer_held_ms": {
+       "p50": 1.064751,
+       "p95": 1.3688169,
+       "max": 1.606583
+      }
+     }
+    },
+    {
+     "seconds": 5.000104506,
+     "load": 2.751953125,
+     "compositor": {
+      "cpu_percent": 2.8747311017580652,
+      "gpu_percent": 5.479056543673527,
+      "cpu_ns": 143834968,
+      "gpu_ns": 274140396,
+      "user_instructions": 128884960,
+      "user_instructions_per_s": 25759355.19802418,
+      "voluntary_per_s": 129.11160043750348,
+      "involuntary_per_s": 0.5995894757159604,
+      "run_queue_percent": 0.015177948029326252,
+      "user_instructions_per_frame": 859233.0666666667,
+      "cpu_us_per_frame": 958.8997866666666,
+      "gpu_us_per_frame": 1827.60264,
+      "Rss": 98872,
+      "Pss": 77477,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 1.7641461585427487,
+      "gpu_percent": 0.0,
+      "cpu_ns": 88268687,
+      "gpu_ns": 0,
+      "user_instructions": 186498582,
+      "user_instructions_per_s": 37273779.4331267,
+      "voluntary_per_s": 59.95827802024795,
+      "involuntary_per_s": 0.19986092673415984,
+      "run_queue_percent": 0.0160414175763712,
+      "Rss": 13684,
+      "Pss": 5484,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 1243323.88,
+      "cpu_us_per_frame": 588.4579133333334,
+      "gpu_us_per_frame": 0.0
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 29.998670563613967,
+      "interval_ms": {
+       "p50": 33.332718,
+       "p95": 33.6891896,
+       "p99": 33.8466258,
+       "max": 34.245012
+      },
+      "damage_share": 0.24911647376543208,
+      "rectangles": 47.653333333333336,
+      "buffers_seen": 1,
+      "other_buffer_share": 0.0,
+      "buffer_held_ms": {
+       "p50": 1.049463,
+       "p95": 1.3928589999999987,
+       "max": 2.172693
+      }
+     }
+    },
+    {
+     "seconds": 5.000187329,
+     "load": 2.66552734375,
+     "compositor": {
+      "cpu_percent": 2.807345582455476,
+      "gpu_percent": 6.214277790566288,
+      "cpu_ns": 140444121,
+      "gpu_ns": 310883985,
+      "user_instructions": 128780372,
+      "user_instructions_per_s": 25741982.353335593,
+      "voluntary_per_s": 129.12931017356271,
+      "involuntary_per_s": 0.5996717190722727,
+      "run_queue_percent": 0.0024283906154404706,
+      "user_instructions_per_frame": 858535.8133333334,
+      "cpu_us_per_frame": 936.2941400000001,
+      "gpu_us_per_frame": 2072.5598999999997,
+      "Rss": 98872,
+      "Pss": 77299,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 2.0512751187292317,
+      "gpu_percent": 0.0,
+      "cpu_ns": 102625377,
+      "gpu_ns": 0,
+      "user_instructions": 186483158,
+      "user_instructions_per_s": 37274236.96260352,
+      "voluntary_per_s": 59.963973201167335,
+      "involuntary_per_s": 0.3997598213411156,
+      "run_queue_percent": 0.011050320885439653,
+      "Rss": 13832,
+      "Pss": 5542,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 1243221.0533333332,
+      "cpu_us_per_frame": 684.16918,
+      "gpu_us_per_frame": 0.0
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 29.998831891793053,
+      "interval_ms": {
+       "p50": 33.327929,
+       "p95": 33.7046102,
+       "p99": 33.786860440000005,
+       "max": 34.003513
+      },
+      "damage_share": 0.24899324845679013,
+      "rectangles": 47.653333333333336,
+      "buffers_seen": 1,
+      "other_buffer_share": 0.0,
+      "buffer_held_ms": {
+       "p50": 1.0149945,
+       "p95": 1.3629459,
+       "max": 1.939691
+      }
+     }
+    },
+    {
+     "seconds": 5.000457936,
+     "load": 1.69775390625,
+     "compositor": {
+      "cpu_percent": 2.6065854842578995,
+      "gpu_percent": 3.422545233432753,
+      "cpu_ns": 130408851,
+      "gpu_ns": 171231749,
+      "user_instructions": 128988691,
+      "user_instructions_per_s": 25781996.16175037,
+      "voluntary_per_s": 129.3210388238802,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.0019334394754981078,
+      "user_instructions_per_frame": 859924.6066666667,
+      "cpu_us_per_frame": 869.39234,
+      "gpu_us_per_frame": 1141.5449933333334,
+      "Rss": 98904,
+      "Pss": 77331,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 2.037665489745212,
+      "gpu_percent": 0.0,
+      "cpu_ns": 101964903,
+      "gpu_ns": 0,
+      "user_instructions": 186517150,
+      "user_instructions_per_s": 37273566.55266285,
+      "voluntary_per_s": 59.95196670010696,
+      "involuntary_per_s": 0.1998398890003565,
+      "run_queue_percent": 0.0017610890218156417,
+      "Rss": 13832,
+      "Pss": 5541,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 1243447.6666666667,
+      "cpu_us_per_frame": 679.76602,
+      "gpu_us_per_frame": 0.0
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 29.998048822213427,
+      "interval_ms": {
+       "p50": 33.309325,
+       "p95": 33.7557914,
+       "p99": 33.92998252,
+       "max": 33.950576
+      },
+      "damage_share": 0.24889556327160495,
+      "rectangles": 47.733333333333334,
+      "buffers_seen": 1,
+      "other_buffer_share": 0.0,
+      "buffer_held_ms": {
+       "p50": 0.9450244999999999,
+       "p95": 1.2318037999999996,
+       "max": 1.495747
+      }
+     }
+    },
+    {
+     "seconds": 5.000095157,
+     "load": 1.27880859375,
+     "compositor": {
+      "cpu_percent": 2.9902392482375864,
+      "gpu_percent": 5.38555912520425,
+      "cpu_ns": 149612018,
+      "gpu_ns": 269458161,
+      "user_instructions": 128944757,
+      "user_instructions_per_s": 25771704.599015452,
+      "voluntary_per_s": 129.11359529696878,
+      "involuntary_per_s": 0.19986624658973495,
+      "run_queue_percent": 0.028114445402665632,
+      "user_instructions_per_frame": 859631.7133333334,
+      "cpu_us_per_frame": 997.4134533333335,
+      "gpu_us_per_frame": 1796.3877400000001,
+      "Rss": 98904,
+      "Pss": 77522,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 1.7697019221099335,
+      "gpu_percent": 0.0,
+      "cpu_ns": 88558022,
+      "gpu_ns": 0,
+      "user_instructions": 186538530,
+      "user_instructions_per_s": 37276983.793581285,
+      "voluntary_per_s": 59.95059110884162,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.0015342155605967355,
+      "Rss": 13832,
+      "Pss": 5545,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 1243590.2,
+      "cpu_us_per_frame": 590.3868133333333,
+      "gpu_us_per_frame": 0.0
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 29.998598080951872,
+      "interval_ms": {
+       "p50": 33.330314,
+       "p95": 33.587832,
+       "p99": 33.770928680000004,
+       "max": 33.848566
+      },
+      "damage_share": 0.2489164737654321,
+      "rectangles": 47.693333333333335,
+      "buffers_seen": 1,
+      "other_buffer_share": 0.0,
+      "buffer_held_ms": {
+       "p50": 1.0706470000000001,
+       "p95": 1.3196416499999997,
+       "max": 1.957935
+      }
+     }
+    }
+   ],
+   "paused": [
+    {
+     "seconds": 3.000096598,
+     "load": 7.76123046875,
+     "compositor": {
+      "cpu_percent": 0.0,
+      "gpu_percent": 0.0,
+      "cpu_ns": 0,
+      "gpu_ns": 0,
+      "user_instructions": 0,
+      "user_instructions_per_s": 0.0,
+      "voluntary_per_s": 0.0,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.0,
+      "Rss": 90664,
+      "Pss": 73329,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 0.0,
+      "gpu_percent": 0.0,
+      "cpu_ns": 0,
+      "gpu_ns": 0,
+      "user_instructions": 0,
+      "user_instructions_per_s": 0.0,
+      "voluntary_per_s": 0.0,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.0,
+      "Rss": 5576,
+      "Pss": 1456,
+      "SwapPss": 0
+     },
+     "frames": {
+      "commits": 0
+     }
+    }
+   ],
+   "buffers": "shm",
+   "summary": {
+    "moving": {
+     "client CPU us/frame": {
+      "median": 589.4223633333334,
+      "min": 565.5884866666667,
+      "max": 684.16918
+     },
+     "compositor CPU us/frame": {
+      "median": 996.8979166666667,
+      "min": 869.39234,
+      "max": 1190.2180866666665
+     },
+     "client GPU us/frame": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor GPU us/frame": {
+      "median": 1512.3416166666666,
+      "min": 777.4885466666667,
+      "max": 2072.5598999999997
+     },
+     "client CPU %": {
+      "median": 1.766924040326341,
+      "min": 1.695583410815368,
+      "max": 2.0512751187292317
+     },
+     "compositor CPU %": {
+      "median": 2.988607305511036,
+      "min": 2.6065854842578995,
+      "max": 3.5682081455563353
+     },
+     "client user Minstr/frame": {
+      "median": 1.2433857733333333,
+      "min": 1.2432210533333332,
+      "max": 1.2436918533333332
+     },
+     "compositor user Minstr/frame": {
+      "median": 0.8597781600000001,
+      "min": 0.8585358133333333,
+      "max": 0.9110470999999999
+     },
+     "client user Minstr/s": {
+      "median": 37.27497604751079,
+      "min": 37.271203969038005,
+      "max": 37.28184374640936
+     },
+     "compositor user Minstr/s": {
+      "median": 25.77685038038291,
+      "min": 25.74198235333559,
+      "max": 27.312689326623378
+     },
+     "client GPU %": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor GPU %": {
+      "median": 4.533884167847092,
+      "min": 2.330971763086918,
+      "max": 6.214277790566288
+     },
+     "client voluntary switches/s": {
+      "median": 59.95585374548294,
+      "min": 59.95059110884162,
+      "max": 59.963973201167335
+     },
+     "client involuntary switches/s": {
+      "median": 0.19986079851283234,
+      "min": 0.0,
+      "max": 2.3981063037022783
+     },
+     "compositor voluntary switches/s": {
+      "median": 129.12328065153562,
+      "min": 129.11160043750348,
+      "max": 133.9082018835811
+     },
+     "compositor involuntary switches/s": {
+      "median": 0.19986907618148397,
+      "min": 0.0,
+      "max": 0.7994519515437678
+     },
+     "client run queue wait %": {
+      "median": 0.004321755871456741,
+      "min": 0.0011260515714810015,
+      "max": 0.0160414175763712
+     },
+     "client Pss MiB": {
+      "median": 5.3828125,
+      "min": 5.3173828125,
+      "max": 5.4150390625
+     },
+     "client Rss MiB": {
+      "median": 13.501953125,
+      "min": 13.35546875,
+      "max": 13.5078125
+     },
+     "client swapped Pss MiB": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor Pss MiB": {
+      "median": 75.51611328125,
+      "min": 53.388671875,
+      "max": 75.71484375
+     },
+     "frames/s": {
+      "median": 29.999257232475202,
+      "min": 29.998048822213427,
+      "max": 30.000433520358534
+     },
+     "interval p50 ms": {
+      "median": 33.3291215,
+      "min": 33.309325,
+      "max": 33.336494
+     },
+     "interval p95 ms": {
+      "median": 33.6787992,
+      "min": 33.579686,
+      "max": 33.7557914
+     },
+     "interval p99 ms": {
+      "median": 33.79328806,
+      "min": 33.68943264,
+      "max": 34.000462920000004
+     },
+     "interval max ms": {
+      "median": 33.990829,
+      "min": 33.848566,
+      "max": 34.250209
+     },
+     "damaged area %": {
+      "median": 24.89548611111111,
+      "min": 24.835837191358024,
+      "max": 24.91440200617284
+     },
+     "rectangles": {
+      "median": 47.67333333333333,
+      "min": 47.626666666666665,
+      "max": 47.873333333333335
+     },
+     "second buffer %": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "buffer held p50 ms": {
+      "median": 1.0676990000000002,
+      "min": 0.9450244999999999,
+      "max": 1.175392
+     },
+     "buffer held max ms": {
+      "median": 1.948813,
+      "min": 1.495747,
+      "max": 3.288965
+     }
+    },
+    "paused": {
+     "client CPU %": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor CPU %": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "client user Minstr/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor user Minstr/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "client GPU %": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor GPU %": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "client voluntary switches/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "client involuntary switches/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor voluntary switches/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor involuntary switches/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "client run queue wait %": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "client Pss MiB": {
+      "median": 1.421875,
+      "min": 1.421875,
+      "max": 1.421875
+     },
+     "client Rss MiB": {
+      "median": 5.4453125,
+      "min": 5.4453125,
+      "max": 5.4453125
+     },
+     "client swapped Pss MiB": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor Pss MiB": {
+      "median": 71.6103515625,
+      "min": 71.6103515625,
+      "max": 71.6103515625
+     }
+    }
+   }
+  },
+  {
+   "name": "cpu-auto",
+   "build": "622d19f",
+   "env": {
+    "KOI_RENDERER": "cpu"
+   },
+   "moving": [
+    {
+     "seconds": 5.000091828,
+     "load": 6.94873046875,
+     "compositor": {
+      "cpu_percent": 1.5043226270826497,
+      "gpu_percent": 5.341323998633886,
+      "cpu_ns": 75272198,
+      "gpu_ns": 267265273,
+      "user_instructions": 52931025,
+      "user_instructions_per_s": 10578319.844224213,
+      "voluntary_per_s": 119.91061776216364,
+      "involuntary_per_s": 0.19985102960360607,
+      "run_queue_percent": 0.005515888417059528,
+      "user_instructions_per_frame": 352873.5,
+      "cpu_us_per_frame": 501.81465333333335,
+      "gpu_us_per_frame": 1781.7684866666666,
+      "Rss": 90664,
+      "Pss": 59583,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 1.8235542274083414,
+      "gpu_percent": 0.0,
+      "cpu_ns": 91235517,
+      "gpu_ns": 0,
+      "user_instructions": 202033446,
+      "user_instructions_per_s": 40381088.050520375,
+      "voluntary_per_s": 59.9619847852128,
+      "involuntary_per_s": 0.199873282617376,
+      "run_queue_percent": 0.0,
+      "Rss": 22032,
+      "Pss": 17787,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 1346889.64,
+      "cpu_us_per_frame": 608.2367800000001,
+      "gpu_us_per_frame": 0.0
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 29.99974666522655,
+      "interval_ms": {
+       "p50": 33.337546,
+       "p95": 33.6211224,
+       "p99": 33.80791428,
+       "max": 33.867589
+      },
+      "damage_share": 0.24887530864197532,
+      "rectangles": 47.74666666666667,
+      "buffers_seen": 2,
+      "other_buffer_share": 0.5,
+      "buffer_held_ms": {
+       "p50": 33.942839,
+       "p95": 34.285261,
+       "max": 34.71929
+      }
+     }
+    },
+    {
+     "seconds": 5.00007378,
+     "load": 4.94921875,
+     "compositor": {
+      "cpu_percent": 1.5583962615273128,
+      "gpu_percent": 5.618013444496991,
+      "cpu_ns": 77964172,
+      "gpu_ns": 281060586,
+      "user_instructions": 52917481,
+      "user_instructions_per_s": 10577474.555856582,
+      "voluntary_per_s": 119.93172414072296,
+      "involuntary_per_s": 0.19988620690120493,
+      "run_queue_percent": 0.007210275266719575,
+      "user_instructions_per_frame": 352783.20666666667,
+      "cpu_us_per_frame": 519.7611466666667,
+      "gpu_us_per_frame": 1873.7372400000002,
+      "Rss": 90664,
+      "Pss": 55064,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 1.8601991624377794,
+      "gpu_percent": 0.0,
+      "cpu_ns": 93088205,
+      "gpu_ns": 0,
+      "user_instructions": 202038004,
+      "user_instructions_per_s": 40373635.502091885,
+      "voluntary_per_s": 59.949565976842486,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.0011892395234712834,
+      "Rss": 22036,
+      "Pss": 17740,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 1346920.0266666666,
+      "cpu_us_per_frame": 620.5880333333333,
+      "gpu_us_per_frame": 0.0
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 29.998957429521624,
+      "interval_ms": {
+       "p50": 33.331845,
+       "p95": 33.6127782,
+       "p99": 33.71173956,
+       "max": 33.793823
+      },
+      "damage_share": 0.24887118055555557,
+      "rectangles": 47.74666666666667,
+      "buffers_seen": 2,
+      "other_buffer_share": 0.5,
+      "buffer_held_ms": {
+       "p50": 33.904288,
+       "p95": 34.2138604,
+       "max": 34.560596
+      }
+     }
+    },
+    {
+     "seconds": 5.00009029,
+     "load": 2.65966796875,
+     "compositor": {
+      "cpu_percent": 1.4341354288578294,
+      "gpu_percent": 2.8379287288452084,
+      "cpu_ns": 71747257,
+      "gpu_ns": 141976551,
+      "user_instructions": 52834758,
+      "user_instructions_per_s": 10560988.878352469,
+      "voluntary_per_s": 119.9322863750314,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.007549717438593831,
+      "user_instructions_per_frame": 352231.72,
+      "cpu_us_per_frame": 478.31504666666666,
+      "gpu_us_per_frame": 946.51034,
+      "Rss": 90812,
+      "Pss": 73481,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 1.8077497865795884,
+      "gpu_percent": 0.0,
+      "cpu_ns": 90442923,
+      "gpu_ns": 0,
+      "user_instructions": 202010136,
+      "user_instructions_per_s": 40377264.259903856,
+      "voluntary_per_s": 59.9632252015867,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.0038530969372618244,
+      "Rss": 21952,
+      "Pss": 17790,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 1346734.24,
+      "cpu_us_per_frame": 602.95282,
+      "gpu_us_per_frame": 0.0
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 30.00270352146467,
+      "interval_ms": {
+       "p50": 33.332878,
+       "p95": 33.6534368,
+       "p99": 33.83618296,
+       "max": 34.134917
+      },
+      "damage_share": 0.24915725308641976,
+      "rectangles": 47.653333333333336,
+      "buffers_seen": 2,
+      "other_buffer_share": 0.5,
+      "buffer_held_ms": {
+       "p50": 33.839018,
+       "p95": 34.364166000000004,
+       "max": 34.637029
+      }
+     }
+    },
+    {
+     "seconds": 5.000090088,
+     "load": 2.109375,
+     "compositor": {
+      "cpu_percent": 1.4701461561838727,
+      "gpu_percent": 4.239421681862491,
+      "cpu_ns": 73559735,
+      "gpu_ns": 212122267,
+      "user_instructions": 52866009,
+      "user_instructions_per_s": 10565666.111240344,
+      "voluntary_per_s": 119.91447409514507,
+      "involuntary_per_s": 0.7994298273009671,
+      "run_queue_percent": 0.023615996499789235,
+      "user_instructions_per_frame": 352440.06,
+      "cpu_us_per_frame": 490.39823333333334,
+      "gpu_us_per_frame": 1414.1484466666666,
+      "Rss": 90812,
+      "Pss": 57999,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 1.8183136780512912,
+      "gpu_percent": 0.0,
+      "cpu_ns": 90983469,
+      "gpu_ns": 0,
+      "user_instructions": 202025554,
+      "user_instructions_per_s": 40375007.92084436,
+      "voluntary_per_s": 59.95529840870184,
+      "involuntary_per_s": 0.7994039787826912,
+      "run_queue_percent": 0.0043191397271639415,
+      "Rss": 21804,
+      "Pss": 17704,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 1346837.0266666666,
+      "cpu_us_per_frame": 606.55646,
+      "gpu_us_per_frame": 0.0
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 30.00050224867677,
+      "interval_ms": {
+       "p50": 33.348336,
+       "p95": 33.6623514,
+       "p99": 33.82232888,
+       "max": 33.84016
+      },
+      "damage_share": 0.24894174382716047,
+      "rectangles": 47.72666666666667,
+      "buffers_seen": 2,
+      "other_buffer_share": 0.5,
+      "buffer_held_ms": {
+       "p50": 33.879773,
+       "p95": 34.400544,
+       "max": 34.509072
+      }
+     }
+    },
+    {
+     "seconds": 5.000100231,
+     "load": 2.95654296875,
+     "compositor": {
+      "cpu_percent": 1.5919805559154843,
+      "gpu_percent": 3.861633877192234,
+      "cpu_ns": 79644047,
+      "gpu_ns": 193190896,
+      "user_instructions": 52737417,
+      "user_instructions_per_s": 10541521.381153159,
+      "voluntary_per_s": 119.93216938728521,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.0034211250978570047,
+      "user_instructions_per_frame": 351582.78,
+      "cpu_us_per_frame": 530.9603133333334,
+      "gpu_us_per_frame": 1287.9393066666667,
+      "Rss": 90772,
+      "Pss": 73332,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 1.8493888035339174,
+      "gpu_percent": 0.0,
+      "cpu_ns": 92529224,
+      "gpu_ns": 0,
+      "user_instructions": 202014668,
+      "user_instructions_per_s": 40376828.9625796,
+      "voluntary_per_s": 59.961233551485876,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.0,
+      "Rss": 22032,
+      "Pss": 17768,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 1346764.4533333334,
+      "cpu_us_per_frame": 616.8614933333333,
+      "gpu_us_per_frame": 0.0
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 29.99963831107209,
+      "interval_ms": {
+       "p50": 33.333459,
+       "p95": 33.5466086,
+       "p99": 33.66258756,
+       "max": 33.733862
+      },
+      "damage_share": 0.24910999228395062,
+      "rectangles": 47.653333333333336,
+      "buffers_seen": 2,
+      "other_buffer_share": 0.5,
+      "buffer_held_ms": {
+       "p50": 33.934274,
+       "p95": 34.1975628,
+       "max": 34.855795
+      }
+     }
+    },
+    {
+     "seconds": 5.000195682,
+     "load": 2.810546875,
+     "compositor": {
+      "cpu_percent": 1.4937772289738935,
+      "gpu_percent": 3.3754555450414157,
+      "cpu_ns": 74731278,
+      "gpu_ns": 168868625,
+      "user_instructions": 52753322,
+      "user_instructions_per_s": 10544675.973068135,
+      "voluntary_per_s": 120.13177596311279,
+      "involuntary_per_s": 0.3997729649354835,
+      "run_queue_percent": 0.00242820100036988,
+      "user_instructions_per_frame": 351688.81333333335,
+      "cpu_us_per_frame": 498.20852,
+      "gpu_us_per_frame": 1125.7908333333332,
+      "Rss": 90772,
+      "Pss": 73249,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 1.8807433185577902,
+      "gpu_percent": 0.0,
+      "cpu_ns": 94099402,
+      "gpu_ns": 0,
+      "user_instructions": 202017472,
+      "user_instructions_per_s": 40376772.075122796,
+      "voluntary_per_s": 59.96031681129462,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.0003994956041413856,
+      "Rss": 21888,
+      "Pss": 17746,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 1346783.1466666667,
+      "cpu_us_per_frame": 627.3293466666667,
+      "gpu_us_per_frame": 0.0
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 30.000343167683813,
+      "interval_ms": {
+       "p50": 33.331746,
+       "p95": 33.569365399999995,
+       "p99": 33.74928224,
+       "max": 33.803241
+      },
+      "damage_share": 0.248977237654321,
+      "rectangles": 47.72,
+      "buffers_seen": 2,
+      "other_buffer_share": 0.5,
+      "buffer_held_ms": {
+       "p50": 33.930277,
+       "p95": 34.3620506,
+       "max": 34.620399
+      }
+     }
+    },
+    {
+     "seconds": 5.000117756,
+     "load": 1.5615234375,
+     "compositor": {
+      "cpu_percent": 1.4861099936274358,
+      "gpu_percent": 3.2979741890151777,
+      "cpu_ns": 74349806,
+      "gpu_ns": 164997034,
+      "user_instructions": 52806047,
+      "user_instructions_per_s": 10554915.795027101,
+      "voluntary_per_s": 120.12837076805404,
+      "involuntary_per_s": 0.3997616331715609,
+      "run_queue_percent": 0.002353816484195809,
+      "user_instructions_per_frame": 352040.31333333335,
+      "cpu_us_per_frame": 495.6653733333333,
+      "gpu_us_per_frame": 1099.9802266666668,
+      "Rss": 90804,
+      "Pss": 73281,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 2.106756925832542,
+      "gpu_percent": 0.0,
+      "cpu_ns": 105406142,
+      "gpu_ns": 0,
+      "user_instructions": 202023653,
+      "user_instructions_per_s": 40378551.19863321,
+      "voluntary_per_s": 59.96112425305943,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.0014357891072809257,
+      "Rss": 22012,
+      "Pss": 17795,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 1346824.3533333333,
+      "cpu_us_per_frame": 702.7076133333334,
+      "gpu_us_per_frame": 0.0
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 29.999780139866328,
+      "interval_ms": {
+       "p50": 33.323881,
+       "p95": 33.7664246,
+       "p99": 33.933245039999996,
+       "max": 34.008112
+      },
+      "damage_share": 0.24892662037037036,
+      "rectangles": 47.71333333333333,
+      "buffers_seen": 2,
+      "other_buffer_share": 0.5,
+      "buffer_held_ms": {
+       "p50": 33.932732,
+       "p95": 34.414216,
+       "max": 34.743257
+      }
+     }
+    },
+    {
+     "seconds": 5.000120412,
+     "load": 1.2158203125,
+     "compositor": {
+      "cpu_percent": 1.5507665149464367,
+      "gpu_percent": 5.663764120522745,
+      "cpu_ns": 77580984,
+      "gpu_ns": 283344004,
+      "user_instructions": 52834658,
+      "user_instructions_per_s": 10561121.325175107,
+      "voluntary_per_s": 119.93401746075584,
+      "involuntary_per_s": 1.1993401746075585,
+      "run_queue_percent": 0.00782425543110479,
+      "user_instructions_per_frame": 352231.05333333334,
+      "cpu_us_per_frame": 517.20656,
+      "gpu_us_per_frame": 1888.9600266666669,
+      "Rss": 90804,
+      "Pss": 73467,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 1.9473514859265093,
+      "gpu_percent": 0.0,
+      "cpu_ns": 97443226,
+      "gpu_ns": 0,
+      "user_instructions": 202043161,
+      "user_instructions_per_s": 40377260.272011004,
+      "voluntary_per_s": 59.95341798084074,
+      "involuntary_per_s": 0.5995341798084074,
+      "run_queue_percent": 0.006175601741479802,
+      "Rss": 21928,
+      "Pss": 17774,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 1346954.4066666667,
+      "cpu_us_per_frame": 649.6215066666666,
+      "gpu_us_per_frame": 0.0
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 29.999956345029965,
+      "interval_ms": {
+       "p50": 33.340433,
+       "p95": 33.6707374,
+       "p99": 33.8129156,
+       "max": 33.826104
+      },
+      "damage_share": 0.24875729166666666,
+      "rectangles": 47.78,
+      "buffers_seen": 2,
+      "other_buffer_share": 0.5,
+      "buffer_held_ms": {
+       "p50": 33.915239,
+       "p95": 34.2844082,
+       "max": 34.57798
+      }
+     }
+    }
+   ],
+   "paused": [
+    {
+     "seconds": 3.000090581,
+     "load": 6.94873046875,
+     "compositor": {
+      "cpu_percent": 0.0,
+      "gpu_percent": 0.0,
+      "cpu_ns": 0,
+      "gpu_ns": 0,
+      "user_instructions": 0,
+      "user_instructions_per_s": 0.0,
+      "voluntary_per_s": 0.0,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.0,
+      "Rss": 90664,
+      "Pss": 58939,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 0.0,
+      "gpu_percent": 0.0,
+      "cpu_ns": 0,
+      "gpu_ns": 0,
+      "user_instructions": 0,
+      "user_instructions_per_s": 0.0,
+      "voluntary_per_s": 0.0,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.0,
+      "Rss": 5832,
+      "Pss": 1580,
+      "SwapPss": 0
+     },
+     "frames": {
+      "commits": 0
+     }
+    }
+   ],
+   "buffers": "dmabuf",
+   "summary": {
+    "moving": {
+     "client CPU us/frame": {
+      "median": 618.7247633333334,
+      "min": 602.95282,
+      "max": 702.7076133333334
+     },
+     "compositor CPU us/frame": {
+      "median": 500.0115866666667,
+      "min": 478.31504666666666,
+      "max": 530.9603133333334
+     },
+     "client GPU us/frame": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor GPU us/frame": {
+      "median": 1351.0438766666666,
+      "min": 946.51034,
+      "max": 1888.9600266666669
+     },
+     "client CPU %": {
+      "median": 1.8547939829858484,
+      "min": 1.8077497865795884,
+      "max": 2.106756925832542
+     },
+     "compositor CPU %": {
+      "median": 1.4990499280282716,
+      "min": 1.4341354288578294,
+      "max": 1.5919805559154843
+     },
+     "client user Minstr/frame": {
+      "median": 1.34683069,
+      "min": 1.34673424,
+      "max": 1.3469544066666668
+     },
+     "compositor user Minstr/frame": {
+      "median": 0.35223138666666665,
+      "min": 0.35158278000000004,
+      "max": 0.3528735
+     },
+     "client user Minstr/s": {
+      "median": 40.3770446172953,
+      "min": 40.37363550209188,
+      "max": 40.381088050520376
+     },
+     "compositor user Minstr/s": {
+      "median": 10.561055101763788,
+      "min": 10.541521381153158,
+      "max": 10.578319844224213
+     },
+     "client GPU %": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor GPU %": {
+      "median": 4.050527779527362,
+      "min": 2.8379287288452084,
+      "max": 5.663764120522745
+     },
+     "client voluntary switches/s": {
+      "median": 59.96072053217702,
+      "min": 59.949565976842486,
+      "max": 59.9632252015867
+     },
+     "client involuntary switches/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.7994039787826912
+     },
+     "compositor voluntary switches/s": {
+      "median": 119.9322278811583,
+      "min": 119.91061776216364,
+      "max": 120.13177596311279
+     },
+     "compositor involuntary switches/s": {
+      "median": 0.2998239200363829,
+      "min": 0.0,
+      "max": 1.1993401746075585
+     },
+     "client run queue wait %": {
+      "median": 0.0013125143153761044,
+      "min": 0.0,
+      "max": 0.006175601741479802
+     },
+     "client Pss MiB": {
+      "median": 17.3544921875,
+      "min": 17.2890625,
+      "max": 17.3779296875
+     },
+     "client Rss MiB": {
+      "median": 21.466796875,
+      "min": 21.29296875,
+      "max": 21.51953125
+     },
+     "client swapped Pss MiB": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor Pss MiB": {
+      "median": 71.5478515625,
+      "min": 53.7734375,
+      "max": 71.7587890625
+     },
+     "frames/s": {
+      "median": 29.999868242448144,
+      "min": 29.998957429521624,
+      "max": 30.00270352146467
+     },
+     "interval p50 ms": {
+      "median": 33.3331685,
+      "min": 33.323881,
+      "max": 33.348336
+     },
+     "interval p95 ms": {
+      "median": 33.6372796,
+      "min": 33.5466086,
+      "max": 33.7664246
+     },
+     "interval p99 ms": {
+      "median": 33.81041494,
+      "min": 33.66258756,
+      "max": 33.933245039999996
+     },
+     "interval max ms": {
+      "median": 33.833132,
+      "min": 33.733862,
+      "max": 34.134917
+     },
+     "damaged area %": {
+      "median": 24.893418209876543,
+      "min": 24.875729166666666,
+      "max": 24.915725308641974
+     },
+     "rectangles": {
+      "median": 47.72333333333333,
+      "min": 47.653333333333336,
+      "max": 47.78
+     },
+     "second buffer %": {
+      "median": 50.0,
+      "min": 50.0,
+      "max": 50.0
+     },
+     "buffer held p50 ms": {
+      "median": 33.922758,
+      "min": 33.839018,
+      "max": 33.942839
+     },
+     "buffer held max ms": {
+      "median": 34.628714,
+      "min": 34.509072,
+      "max": 34.855795
+     }
+    },
+    "paused": {
+     "client CPU %": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor CPU %": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "client user Minstr/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor user Minstr/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "client GPU %": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor GPU %": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "client voluntary switches/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "client involuntary switches/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor voluntary switches/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor involuntary switches/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "client run queue wait %": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "client Pss MiB": {
+      "median": 1.54296875,
+      "min": 1.54296875,
+      "max": 1.54296875
+     },
+     "client Rss MiB": {
+      "median": 5.6953125,
+      "min": 5.6953125,
+      "max": 5.6953125
+     },
+     "client swapped Pss MiB": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor Pss MiB": {
+      "median": 57.5576171875,
+      "min": 57.5576171875,
+      "max": 57.5576171875
+     }
+    }
+   }
+  },
+  {
+   "name": "vk-base",
+   "build": "581a892",
+   "env": {
+    "KOI_RENDERER": "vulkan"
+   },
+   "moving": [
+    {
+     "seconds": 5.000072681,
+     "load": 6.34130859375,
+     "compositor": {
+      "cpu_percent": 1.299654787860006,
+      "gpu_percent": 1.900117659844087,
+      "cpu_ns": 65027981,
+      "gpu_ns": 95072027,
+      "user_instructions": 13776887,
+      "user_instructions_per_s": 2753460.4144262564,
+      "voluntary_per_s": 120.11637382742416,
+      "involuntary_per_s": 7.99443419816467,
+      "run_queue_percent": 0.41962449339930025,
+      "user_instructions_per_frame": 91845.91333333333,
+      "cpu_us_per_frame": 433.51987333333335,
+      "gpu_us_per_frame": 633.8135133333334,
+      "Rss": 90664,
+      "Pss": 65308,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 0.8021938965685865,
+      "gpu_percent": 6.522347424583069,
+      "cpu_ns": 40142935,
+      "gpu_ns": 326387635,
+      "user_instructions": 11365563,
+      "user_instructions_per_s": 2271230.3596300953,
+      "voluntary_per_s": 58.751310932089154,
+      "involuntary_per_s": 4.79602538221136,
+      "run_queue_percent": 0.24625182333244677,
+      "Rss": 32068,
+      "Pss": 18227,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 75770.42,
+      "cpu_us_per_frame": 267.6195666666666,
+      "gpu_us_per_frame": 2175.9175666666665
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 30.000786890438,
+      "interval_ms": {
+       "p50": 33.334921,
+       "p95": 33.5513708,
+       "p99": 33.94111432,
+       "max": 34.128764
+      },
+      "damage_share": 1.0,
+      "rectangles": 1.0,
+      "buffers_seen": 4,
+      "other_buffer_share": 0.7466666666666667
+     }
+    },
+    {
+     "seconds": 5.000091928,
+     "load": 5.119140625,
+     "compositor": {
+      "cpu_percent": 1.4648574817111686,
+      "gpu_percent": 1.5674287689141708,
+      "cpu_ns": 73290940,
+      "gpu_ns": 78422870,
+      "user_instructions": 13490635,
+      "user_instructions_per_s": 2696357.5051410925,
+      "voluntary_per_s": 117.92261283721965,
+      "involuntary_per_s": 0.5996065059519643,
+      "run_queue_percent": 0.04300092048252984,
+      "user_instructions_per_frame": 91152.93918918919,
+      "cpu_us_per_frame": 495.2090540540541,
+      "gpu_us_per_frame": 529.8842567567567,
+      "Rss": 90664,
+      "Pss": 65364,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 0.8973889430429308,
+      "gpu_percent": 5.139805843230267,
+      "cpu_ns": 44902444,
+      "gpu_ns": 257179282,
+      "user_instructions": 11213733,
+      "user_instructions_per_s": 2241098.5033321646,
+      "voluntary_per_s": 59.15649650177338,
+      "involuntary_per_s": 0.9992651436110369,
+      "run_queue_percent": 0.028504737707105356,
+      "Rss": 32048,
+      "Pss": 18196,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 75768.46621621621,
+      "cpu_us_per_frame": 303.3948918918919,
+      "gpu_us_per_frame": 1737.6978513513513
+     },
+     "frames": {
+      "commits": 148,
+      "fps": 29.59787168155866,
+      "interval_ms": {
+       "p50": 33.330974,
+       "p95": 33.4700814,
+       "p99": 61.44364217999959,
+       "max": 139.560852
+      },
+      "damage_share": 1.0,
+      "rectangles": 1.0,
+      "buffers_seen": 4,
+      "other_buffer_share": 0.75
+     }
+    },
+    {
+     "seconds": 5.000139937,
+     "load": 2.4462890625,
+     "compositor": {
+      "cpu_percent": 1.4910376064579949,
+      "gpu_percent": 0.9096239146743419,
+      "cpu_ns": 74603233,
+      "gpu_ns": 45512524,
+      "user_instructions": 13767836,
+      "user_instructions_per_s": 2751671.7989348015,
+      "voluntary_per_s": 119.91739873723661,
+      "involuntary_per_s": 0.39972466245745536,
+      "run_queue_percent": 0.015635450020587718,
+      "user_instructions_per_frame": 91785.57333333333,
+      "cpu_us_per_frame": 497.35488666666663,
+      "gpu_us_per_frame": 303.4168266666666,
+      "Rss": 90812,
+      "Pss": 65755,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 0.9391552285774732,
+      "gpu_percent": 3.492812563545813,
+      "cpu_ns": 47000159,
+      "gpu_ns": 174798309,
+      "user_instructions": 11365586,
+      "user_instructions_per_s": 2271066.682507804,
+      "voluntary_per_s": 59.945875624216924,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.001322685763689805,
+      "Rss": 32024,
+      "Pss": 18260,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 75770.57333333333,
+      "cpu_us_per_frame": 313.3343933333333,
+      "gpu_us_per_frame": 1165.32206
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 29.99927703755714,
+      "interval_ms": {
+       "p50": 33.352144,
+       "p95": 33.5602438,
+       "p99": 33.74077196,
+       "max": 33.855768
+      },
+      "damage_share": 1.0,
+      "rectangles": 1.0,
+      "buffers_seen": 4,
+      "other_buffer_share": 0.7466666666666667
+     }
+    },
+    {
+     "seconds": 5.000398677,
+     "load": 2.03173828125,
+     "compositor": {
+      "cpu_percent": 1.1559246693994985,
+      "gpu_percent": 1.1251347453963483,
+      "cpu_ns": 57845519,
+      "gpu_ns": 56304710,
+      "user_instructions": 13757942,
+      "user_instructions_per_s": 2749243.9920830294,
+      "voluntary_per_s": 119.89775761882248,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.0012669196388388909,
+      "user_instructions_per_frame": 91719.61333333333,
+      "cpu_us_per_frame": 385.63679333333334,
+      "gpu_us_per_frame": 375.36473333333333,
+      "Rss": 90812,
+      "Pss": 65546,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 0.6765225631014866,
+      "gpu_percent": 3.459370911755942,
+      "cpu_ns": 33860230,
+      "gpu_ns": 173142924,
+      "user_instructions": 11365536,
+      "user_instructions_per_s": 2270817.872690829,
+      "voluntary_per_s": 59.93957186068907,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.004273531634808836,
+      "Rss": 31968,
+      "Pss": 18144,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 75770.24,
+      "cpu_us_per_frame": 225.73486666666668,
+      "gpu_us_per_frame": 1154.2861599999999
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 29.99921059191366,
+      "interval_ms": {
+       "p50": 33.331285,
+       "p95": 33.438941,
+       "p99": 33.45389832,
+       "max": 33.468129
+      },
+      "damage_share": 1.0,
+      "rectangles": 1.0,
+      "buffers_seen": 4,
+      "other_buffer_share": 0.7466666666666667
+     }
+    },
+    {
+     "seconds": 5.000096838,
+     "load": 2.96044921875,
+     "compositor": {
+      "cpu_percent": 1.4382742486005784,
+      "gpu_percent": 1.2705694335282907,
+      "cpu_ns": 71964340,
+      "gpu_ns": 63573196,
+      "user_instructions": 13762529,
+      "user_instructions_per_s": 2750569.3870490124,
+      "voluntary_per_s": 119.91557890482245,
+      "involuntary_per_s": 0.7994371926988164,
+      "run_queue_percent": 0.01344101746456447,
+      "user_instructions_per_frame": 91750.19333333333,
+      "cpu_us_per_frame": 479.7622666666666,
+      "gpu_us_per_frame": 423.8213066666667,
+      "Rss": 90772,
+      "Pss": 65660,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 0.9190786457764859,
+      "gpu_percent": 4.42177847913721,
+      "cpu_ns": 45995740,
+      "gpu_ns": 221290065,
+      "user_instructions": 11365474,
+      "user_instructions_per_s": 2271028.676248683,
+      "voluntary_per_s": 59.94546315222796,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.0008410348480257583,
+      "Rss": 31888,
+      "Pss": 18176,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 75769.82666666666,
+      "cpu_us_per_frame": 306.63826666666665,
+      "gpu_us_per_frame": 1475.2671
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 29.9999872771866,
+      "interval_ms": {
+       "p50": 33.337958,
+       "p95": 33.452453999999996,
+       "p99": 33.982130999999995,
+       "max": 34.14169
+      },
+      "damage_share": 1.0,
+      "rectangles": 1.0,
+      "buffers_seen": 4,
+      "other_buffer_share": 0.7466666666666667
+     }
+    },
+    {
+     "seconds": 5.000743857,
+     "load": 2.96826171875,
+     "compositor": {
+      "cpu_percent": 1.3559914812447251,
+      "gpu_percent": 1.4619077756465864,
+      "cpu_ns": 67856075,
+      "gpu_ns": 73156303,
+      "user_instructions": 13758183,
+      "user_instructions_per_s": 2749345.4263904886,
+      "voluntary_per_s": 119.90008097975533,
+      "involuntary_per_s": 0.1998334682995922,
+      "run_queue_percent": 0.0007768126413210048,
+      "user_instructions_per_frame": 91721.22,
+      "cpu_us_per_frame": 452.3738333333333,
+      "gpu_us_per_frame": 487.70868666666667,
+      "Rss": 90772,
+      "Pss": 65537,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 0.8482620591652548,
+      "gpu_percent": 6.157682565415,
+      "cpu_ns": 42454540,
+      "gpu_ns": 308184927,
+      "user_instructions": 11365496,
+      "user_instructions_per_s": 2270880.5796493064,
+      "voluntary_per_s": 59.94143800629483,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.002516481430859605,
+      "Rss": 32028,
+      "Pss": 18220,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 75769.97333333333,
+      "cpu_us_per_frame": 283.03026666666665,
+      "gpu_us_per_frame": 2054.5661800000003
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 29.999665594331642,
+      "interval_ms": {
+       "p50": 33.332187,
+       "p95": 33.4601888,
+       "p99": 33.94099556,
+       "max": 34.026887
+      },
+      "damage_share": 1.0,
+      "rectangles": 1.0,
+      "buffers_seen": 4,
+      "other_buffer_share": 0.7466666666666667
+     }
+    },
+    {
+     "seconds": 5.000280992,
+     "load": 1.32080078125,
+     "compositor": {
+      "cpu_percent": 1.5584473843460072,
+      "gpu_percent": 0.9028054522699076,
+      "cpu_ns": 77974716,
+      "gpu_ns": 45170597,
+      "user_instructions": 13759035,
+      "user_instructions_per_s": 2749959.6288205995,
+      "voluntary_per_s": 120.11930610839933,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.0008832466515045563,
+      "user_instructions_per_frame": 91726.9,
+      "cpu_us_per_frame": 519.83144,
+      "gpu_us_per_frame": 301.13731333333334,
+      "Rss": 90804,
+      "Pss": 65584,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 0.8619500483074618,
+      "gpu_percent": 2.4714515882683736,
+      "cpu_ns": 43137942,
+      "gpu_ns": 123688531,
+      "user_instructions": 11365611,
+      "user_instructions_per_s": 2270991.2657617787,
+      "voluntary_per_s": 59.94375311002053,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.001340282375786949,
+      "Rss": 32024,
+      "Pss": 18220,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 75770.74,
+      "cpu_us_per_frame": 287.58628000000004,
+      "gpu_us_per_frame": 824.5902066666666
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 29.999991746982136,
+      "interval_ms": {
+       "p50": 33.336205,
+       "p95": 33.5574476,
+       "p99": 33.734641440000004,
+       "max": 33.759791
+      },
+      "damage_share": 1.0,
+      "rectangles": 1.0,
+      "buffers_seen": 4,
+      "other_buffer_share": 0.7466666666666667
+     }
+    },
+    {
+     "seconds": 5.000103569,
+     "load": 1.0810546875,
+     "compositor": {
+      "cpu_percent": 1.4800564055822294,
+      "gpu_percent": 0.8970521319338824,
+      "cpu_ns": 74051985,
+      "gpu_ns": 44882405,
+      "user_instructions": 13739132,
+      "user_instructions_per_s": 2746002.0583836865,
+      "voluntary_per_s": 119.92032939418675,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.00266922666509894,
+      "user_instructions_per_frame": 91594.21333333333,
+      "cpu_us_per_frame": 493.67990000000003,
+      "gpu_us_per_frame": 299.2160333333333,
+      "Rss": 90804,
+      "Pss": 65741,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 0.9749831378146617,
+      "gpu_percent": 4.720767371697295,
+      "cpu_ns": 48797335,
+      "gpu_ns": 236271642,
+      "user_instructions": 11365294,
+      "user_instructions_per_s": 2270814.585736321,
+      "voluntary_per_s": 59.94076138469416,
+      "involuntary_per_s": 0.3996050758979611,
+      "run_queue_percent": 0.0018502314421689446,
+      "Rss": 32068,
+      "Pss": 18287,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 75768.62666666666,
+      "cpu_us_per_frame": 325.31556666666665,
+      "gpu_us_per_frame": 1575.14428
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 29.99446189502554,
+      "interval_ms": {
+       "p50": 33.334852,
+       "p95": 33.6784276,
+       "p99": 33.94489368,
+       "max": 34.232168
+      },
+      "damage_share": 1.0,
+      "rectangles": 1.0,
+      "buffers_seen": 4,
+      "other_buffer_share": 0.7466666666666667
+     }
+    }
+   ],
+   "paused": [
+    {
+     "seconds": 3.000342273,
+     "load": 5.91357421875,
+     "compositor": {
+      "cpu_percent": 0.0,
+      "gpu_percent": 0.0,
+      "cpu_ns": 0,
+      "gpu_ns": 0,
+      "user_instructions": 0,
+      "user_instructions_per_s": 0.0,
+      "voluntary_per_s": 0.0,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.0,
+      "Rss": 90664,
+      "Pss": 65680,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 0.0,
+      "gpu_percent": 0.0,
+      "cpu_ns": 0,
+      "gpu_ns": 0,
+      "user_instructions": 0,
+      "user_instructions_per_s": 0.0,
+      "voluntary_per_s": 0.0,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.0,
+      "Rss": 25496,
+      "Pss": 12269,
+      "SwapPss": 0
+     },
+     "frames": {
+      "commits": 0
+     }
+    }
+   ],
+   "buffers": "vulkan",
+   "summary": {
+    "moving": {
+     "client CPU us/frame": {
+      "median": 295.490585945946,
+      "min": 225.73486666666668,
+      "max": 325.31556666666665
+     },
+     "compositor CPU us/frame": {
+      "median": 486.72108333333335,
+      "min": 385.63679333333334,
+      "max": 519.83144
+     },
+     "client GPU us/frame": {
+      "median": 1525.20569,
+      "min": 824.5902066666666,
+      "max": 2175.9175666666665
+     },
+     "compositor GPU us/frame": {
+      "median": 399.59302,
+      "min": 299.2160333333333,
+      "max": 633.8135133333334
+     },
+     "client CPU %": {
+      "median": 0.8796694956751963,
+      "min": 0.6765225631014866,
+      "max": 0.9749831378146617
+     },
+     "compositor CPU %": {
+      "median": 1.4515658651558736,
+      "min": 1.1559246693994985,
+      "max": 1.5584473843460072
+     },
+     "client user Minstr/frame": {
+      "median": 0.07577010666666667,
+      "min": 0.0757684662162162,
+      "max": 0.07577074
+     },
+     "compositor user Minstr/frame": {
+      "median": 0.09172406,
+      "min": 0.09115293918918918,
+      "max": 0.09184591333333332
+     },
+     "client user Minstr/s": {
+      "median": 2.270935922705543,
+      "min": 2.2410985033321644,
+      "max": 2.271230359630095
+     },
+     "compositor user Minstr/s": {
+      "median": 2.749652527605544,
+      "min": 2.6963575051410924,
+      "max": 2.7534604144262564
+     },
+     "client GPU %": {
+      "median": 4.571272925417253,
+      "min": 2.4714515882683736,
+      "max": 6.522347424583069
+     },
+     "compositor GPU %": {
+      "median": 1.1978520894623195,
+      "min": 0.8970521319338824,
+      "max": 1.900117659844087
+     },
+     "client voluntary switches/s": {
+      "median": 59.9410996954945,
+      "min": 58.751310932089154,
+      "max": 59.945875624216924
+     },
+     "client involuntary switches/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 4.79602538221136
+     },
+     "compositor voluntary switches/s": {
+      "median": 119.91648882102953,
+      "min": 117.92261283721965,
+      "max": 120.11930610839933
+     },
+     "compositor involuntary switches/s": {
+      "median": 0.2997790653785238,
+      "min": 0.0,
+      "max": 7.99443419816467
+     },
+     "client run queue wait %": {
+      "median": 0.002183356436514275,
+      "min": 0.0008410348480257583,
+      "max": 0.24625182333244677
+     },
+     "client Pss MiB": {
+      "median": 17.79296875,
+      "min": 17.71875,
+      "max": 17.8583984375
+     },
+     "client Rss MiB": {
+      "median": 31.275390625,
+      "min": 31.140625,
+      "max": 31.31640625
+     },
+     "client swapped Pss MiB": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor Pss MiB": {
+      "median": 64.0283203125,
+      "min": 63.77734375,
+      "max": 64.2138671875
+     },
+     "frames/s": {
+      "median": 29.99947131594439,
+      "min": 29.59787168155866,
+      "max": 30.000786890438
+     },
+     "interval p50 ms": {
+      "median": 33.334886499999996,
+      "min": 33.330974,
+      "max": 33.352144
+     },
+     "interval p95 ms": {
+      "median": 33.5107261,
+      "min": 33.438941,
+      "max": 33.6784276
+     },
+     "interval p99 ms": {
+      "median": 33.94105494,
+      "min": 33.45389832,
+      "max": 61.44364217999959
+     },
+     "interval max ms": {
+      "median": 34.0778255,
+      "min": 33.468129,
+      "max": 139.560852
+     },
+     "damaged area %": {
+      "median": 100.0,
+      "min": 100.0,
+      "max": 100.0
+     },
+     "rectangles": {
+      "median": 1.0,
+      "min": 1.0,
+      "max": 1.0
+     },
+     "second buffer %": {
+      "median": 74.66666666666667,
+      "min": 74.66666666666667,
+      "max": 75.0
+     }
+    },
+    "paused": {
+     "client CPU %": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor CPU %": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "client user Minstr/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor user Minstr/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "client GPU %": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor GPU %": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "client voluntary switches/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "client involuntary switches/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor voluntary switches/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor involuntary switches/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "client run queue wait %": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "client Pss MiB": {
+      "median": 11.9814453125,
+      "min": 11.9814453125,
+      "max": 11.9814453125
+     },
+     "client Rss MiB": {
+      "median": 24.8984375,
+      "min": 24.8984375,
+      "max": 24.8984375
+     },
+     "client swapped Pss MiB": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor Pss MiB": {
+      "median": 64.140625,
+      "min": 64.140625,
+      "max": 64.140625
+     }
+    }
+   }
+  },
+  {
+   "name": "vk-new",
+   "build": "622d19f",
+   "env": {
+    "KOI_RENDERER": "vulkan"
+   },
+   "moving": [
+    {
+     "seconds": 5.000107534,
+     "load": 5.84033203125,
+     "compositor": {
+      "cpu_percent": 1.4530776843653284,
+      "gpu_percent": 1.1076010326665893,
+      "cpu_ns": 72703193,
+      "gpu_ns": 55417637,
+      "user_instructions": 13803033,
+      "user_instructions_per_s": 2758734.300549662,
+      "voluntary_per_s": 119.71874920745664,
+      "involuntary_per_s": 0.1998643559389927,
+      "run_queue_percent": 0.0010364565770284283,
+      "user_instructions_per_frame": 92020.22,
+      "cpu_us_per_frame": 484.6879533333333,
+      "gpu_us_per_frame": 369.45091333333335,
+      "Rss": 90664,
+      "Pss": 65432,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 0.9315576136270449,
+      "gpu_percent": 5.724702855095483,
+      "cpu_ns": 46612707,
+      "gpu_ns": 286449161,
+      "user_instructions": 11080753,
+      "user_instructions_per_s": 2214494.820451153,
+      "voluntary_per_s": 59.9551714703275,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.001382586239162909,
+      "Rss": 32204,
+      "Pss": 18409,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 73871.68666666666,
+      "cpu_us_per_frame": 310.75138000000004,
+      "gpu_us_per_frame": 1909.6610733333334
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 30.000492058406152,
+      "interval_ms": {
+       "p50": 33.330223,
+       "p95": 33.5336956,
+       "p99": 33.7184354,
+       "max": 33.952517
+      },
+      "damage_share": 1.0,
+      "rectangles": 1.0,
+      "buffers_seen": 3,
+      "other_buffer_share": 0.6666666666666666
+     }
+    },
+    {
+     "seconds": 5.000093176,
+     "load": 5.3232421875,
+     "compositor": {
+      "cpu_percent": 1.4811683494106573,
+      "gpu_percent": 1.14243200400561,
+      "cpu_ns": 74108050,
+      "gpu_ns": 57159882,
+      "user_instructions": 13756827,
+      "user_instructions_per_s": 2749522.722662108,
+      "voluntary_per_s": 119.91963216497997,
+      "involuntary_per_s": 0.19986605360829995,
+      "run_queue_percent": 0.0004851748451341481,
+      "user_instructions_per_frame": 91712.18,
+      "cpu_us_per_frame": 494.0536666666667,
+      "gpu_us_per_frame": 381.06588,
+      "Rss": 90664,
+      "Pss": 65599,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 0.8458148423450672,
+      "gpu_percent": 2.9269283745380483,
+      "cpu_ns": 42321965,
+      "gpu_ns": 146454465,
+      "user_instructions": 11080635,
+      "user_instructions_per_s": 2214492.059999632,
+      "voluntary_per_s": 59.95573520830618,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.001317887015613778,
+      "Rss": 32252,
+      "Pss": 18464,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 73870.9,
+      "cpu_us_per_frame": 282.14643333333333,
+      "gpu_us_per_frame": 976.3631
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 30.00062326395504,
+      "interval_ms": {
+       "p50": 33.331655,
+       "p95": 33.4413166,
+       "p99": 33.52185644,
+       "max": 33.624298
+      },
+      "damage_share": 1.0,
+      "rectangles": 1.0,
+      "buffers_seen": 3,
+      "other_buffer_share": 0.6666666666666666
+     }
+    },
+    {
+     "seconds": 5.000080119,
+     "load": 2.22314453125,
+     "compositor": {
+      "cpu_percent": 1.544992623542797,
+      "gpu_percent": 0.8757814424231378,
+      "cpu_ns": 77303070,
+      "gpu_ns": 43819364,
+      "user_instructions": 13805279,
+      "user_instructions_per_s": 2759147.1103217867,
+      "voluntary_per_s": 119.71718348341605,
+      "involuntary_per_s": 0.3997234840848616,
+      "run_queue_percent": 0.002433076875276144,
+      "user_instructions_per_frame": 92035.19333333333,
+      "cpu_us_per_frame": 515.3538000000001,
+      "gpu_us_per_frame": 292.12909333333334,
+      "Rss": 90812,
+      "Pss": 65755,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 0.9396575657646367,
+      "gpu_percent": 3.041681740748872,
+      "cpu_ns": 47019686,
+      "gpu_ns": 152203234,
+      "user_instructions": 11080690,
+      "user_instructions_per_s": 2214403.174107235,
+      "voluntary_per_s": 59.95303110475706,
+      "involuntary_per_s": 0.19984343701585686,
+      "run_queue_percent": 0.006156596748491203,
+      "Rss": 32276,
+      "Pss": 18498,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 73871.26666666666,
+      "cpu_us_per_frame": 313.46457333333336,
+      "gpu_us_per_frame": 1014.6882266666667
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 29.99989274132308,
+      "interval_ms": {
+       "p50": 33.335773,
+       "p95": 33.7213952,
+       "p99": 33.7549014,
+       "max": 33.762896
+      },
+      "damage_share": 1.0,
+      "rectangles": 1.0,
+      "buffers_seen": 3,
+      "other_buffer_share": 0.6666666666666666
+     }
+    },
+    {
+     "seconds": 5.000081475,
+     "load": 2.125,
+     "compositor": {
+      "cpu_percent": 1.403866900708731,
+      "gpu_percent": 1.0868087561543254,
+      "cpu_ns": 70239641,
+      "gpu_ns": 54376278,
+      "user_instructions": 13761211,
+      "user_instructions_per_s": 2750428.1573091894,
+      "voluntary_per_s": 120.12077443931517,
+      "involuntary_per_s": 0.19986817710368582,
+      "run_queue_percent": 0.016947122538887176,
+      "user_instructions_per_frame": 91741.40666666666,
+      "cpu_us_per_frame": 468.26427333333334,
+      "gpu_us_per_frame": 362.50852,
+      "Rss": 90812,
+      "Pss": 53688,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 0.8827885597064804,
+      "gpu_percent": 4.824846433507845,
+      "cpu_ns": 44180751,
+      "gpu_ns": 241468171,
+      "user_instructions": 11080770,
+      "user_instructions_per_s": 2214081.1931283777,
+      "voluntary_per_s": 60.14369390679905,
+      "involuntary_per_s": 0.1998129365674387,
+      "run_queue_percent": 0.003888479633364298,
+      "Rss": 32120,
+      "Pss": 14666,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 73871.8,
+      "cpu_us_per_frame": 294.53834,
+      "gpu_us_per_frame": 1609.7878066666667
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 29.99934506597612,
+      "interval_ms": {
+       "p50": 33.33902,
+       "p95": 33.505234,
+       "p99": 33.56248328,
+       "max": 54.021042
+      },
+      "damage_share": 1.0,
+      "rectangles": 1.0,
+      "buffers_seen": 3,
+      "other_buffer_share": 0.6666666666666666
+     }
+    },
+    {
+     "seconds": 5.000095949,
+     "load": 2.966796875,
+     "compositor": {
+      "cpu_percent": 1.5432618255099517,
+      "gpu_percent": 1.31870251880236,
+      "cpu_ns": 77216247,
+      "gpu_ns": 65980547,
+      "user_instructions": 13810526,
+      "user_instructions_per_s": 2760203.7646316392,
+      "voluntary_per_s": 119.91739190665031,
+      "involuntary_per_s": 0.39972463968883437,
+      "run_queue_percent": 0.001995785153502381,
+      "user_instructions_per_frame": 92070.17333333334,
+      "cpu_us_per_frame": 514.77498,
+      "gpu_us_per_frame": 439.8703133333334,
+      "Rss": 90772,
+      "Pss": 65652,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 1.035808889832449,
+      "gpu_percent": 5.766164440413166,
+      "cpu_ns": 51831137,
+      "gpu_ns": 288534750,
+      "user_instructions": 11080490,
+      "user_instructions_per_s": 2214358.146474686,
+      "voluntary_per_s": 59.95289413576528,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.0020756891007684655,
+      "Rss": 32272,
+      "Pss": 18423,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 73869.93333333333,
+      "cpu_us_per_frame": 345.5409133333333,
+      "gpu_us_per_frame": 1923.565
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 29.99956868673804,
+      "interval_ms": {
+       "p50": 33.331326,
+       "p95": 33.4289946,
+       "p99": 33.44189068,
+       "max": 33.446349
+      },
+      "damage_share": 1.0,
+      "rectangles": 1.0,
+      "buffers_seen": 3,
+      "other_buffer_share": 0.6666666666666666
+     }
+    },
+    {
+     "seconds": 5.00007916,
+     "load": 3.0498046875,
+     "compositor": {
+      "cpu_percent": 1.3279165114092613,
+      "gpu_percent": 1.7686931600940543,
+      "cpu_ns": 66439023,
+      "gpu_ns": 88492194,
+      "user_instructions": 13766456,
+      "user_instructions_per_s": 2751501.0607529692,
+      "voluntary_per_s": 119.9219782093359,
+      "involuntary_per_s": 0.5996098910466795,
+      "run_queue_percent": 0.008377089826824054,
+      "user_instructions_per_frame": 91776.37333333334,
+      "cpu_us_per_frame": 442.92682,
+      "gpu_us_per_frame": 589.94796,
+      "Rss": 90772,
+      "Pss": 65500,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 0.8955474975168556,
+      "gpu_percent": 5.728326143329965,
+      "cpu_ns": 44812252,
+      "gpu_ns": 286639397,
+      "user_instructions": 11080664,
+      "user_instructions_per_s": 2214407.99628305,
+      "voluntary_per_s": 59.95330233683786,
+      "involuntary_per_s": 0.19984434112279284,
+      "run_queue_percent": 0.0010197057505790506,
+      "Rss": 32244,
+      "Pss": 18401,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 73871.09333333334,
+      "cpu_us_per_frame": 298.7483466666667,
+      "gpu_us_per_frame": 1910.9293133333333
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 29.999625065088612,
+      "interval_ms": {
+       "p50": 33.335744,
+       "p95": 33.4935262,
+       "p99": 33.8790052,
+       "max": 34.145747
+      },
+      "damage_share": 1.0,
+      "rectangles": 1.0,
+      "buffers_seen": 3,
+      "other_buffer_share": 0.6666666666666666
+     }
+    },
+    {
+     "seconds": 5.000091762,
+     "load": 1.294921875,
+     "compositor": {
+      "cpu_percent": 1.5096576606017262,
+      "gpu_percent": 0.9507391892360686,
+      "cpu_ns": 75531754,
+      "gpu_ns": 47567737,
+      "user_instructions": 13784228,
+      "user_instructions_per_s": 2755061.850633154,
+      "voluntary_per_s": 119.72248634666077,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.0002671270500873324,
+      "user_instructions_per_frame": 91894.85333333333,
+      "cpu_us_per_frame": 503.5450266666667,
+      "gpu_us_per_frame": 317.11824666666666,
+      "Rss": 90804,
+      "Pss": 65579,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 0.9590098232713827,
+      "gpu_percent": 3.29084435436188,
+      "cpu_ns": 47991918,
+      "gpu_ns": 164684374,
+      "user_instructions": 11080714,
+      "user_instructions_per_s": 2214229.815707873,
+      "voluntary_per_s": 59.948207733938624,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.0008422523359259263,
+      "Rss": 32184,
+      "Pss": 18446,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 73871.42666666667,
+      "cpu_us_per_frame": 319.94612,
+      "gpu_us_per_frame": 1097.8958266666668
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 30.000590542496937,
+      "interval_ms": {
+       "p50": 33.333409,
+       "p95": 33.6520716,
+       "p99": 33.8843674,
+       "max": 33.951847
+      },
+      "damage_share": 1.0,
+      "rectangles": 1.0,
+      "buffers_seen": 3,
+      "other_buffer_share": 0.6666666666666666
+     }
+    },
+    {
+     "seconds": 5.00009423,
+     "load": 1.17529296875,
+     "compositor": {
+      "cpu_percent": 1.4376688565497762,
+      "gpu_percent": 0.9991396365892651,
+      "cpu_ns": 71927924,
+      "gpu_ns": 49987895,
+      "user_instructions": 13731752,
+      "user_instructions_per_s": 2744652.0208570324,
+      "voluntary_per_s": 119.92579042457359,
+      "involuntary_per_s": 0.19987631737428932,
+      "run_queue_percent": 0.0028354454382716683,
+      "user_instructions_per_frame": 91545.01333333334,
+      "cpu_us_per_frame": 479.51949333333334,
+      "gpu_us_per_frame": 333.25263333333334,
+      "Rss": 90804,
+      "Pss": 65741,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 0.9190135418017392,
+      "gpu_percent": 5.853233917592901,
+      "cpu_ns": 45981055,
+      "gpu_ns": 292855174,
+      "user_instructions": 11080640,
+      "user_instructions_per_s": 2214663.8896889216,
+      "voluntary_per_s": 59.960360313725246,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.005428990903885625,
+      "Rss": 32264,
+      "Pss": 18480,
+      "SwapPss": 0,
+      "user_instructions_per_frame": 73870.93333333333,
+      "cpu_us_per_frame": 306.54036666666667,
+      "gpu_us_per_frame": 1952.3678266666666
+     },
+     "frames": {
+      "commits": 150,
+      "fps": 30.000265729870502,
+      "interval_ms": {
+       "p50": 33.332337,
+       "p95": 33.5616352,
+       "p99": 33.68985328,
+       "max": 33.719056
+      },
+      "damage_share": 1.0,
+      "rectangles": 1.0,
+      "buffers_seen": 3,
+      "other_buffer_share": 0.6666666666666666
+     }
+    }
+   ],
+   "paused": [
+    {
+     "seconds": 3.000093556,
+     "load": 5.61279296875,
+     "compositor": {
+      "cpu_percent": 0.0,
+      "gpu_percent": 0.0,
+      "cpu_ns": 0,
+      "gpu_ns": 0,
+      "user_instructions": 0,
+      "user_instructions_per_s": 0.0,
+      "voluntary_per_s": 0.0,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.0,
+      "Rss": 90664,
+      "Pss": 65685,
+      "SwapPss": 0
+     },
+     "client": {
+      "cpu_percent": 0.0,
+      "gpu_percent": 0.0,
+      "cpu_ns": 0,
+      "gpu_ns": 0,
+      "user_instructions": 0,
+      "user_instructions_per_s": 0.0,
+      "voluntary_per_s": 0.0,
+      "involuntary_per_s": 0.0,
+      "run_queue_percent": 0.0,
+      "Rss": 25608,
+      "Pss": 12387,
+      "SwapPss": 0
+     },
+     "frames": {
+      "commits": 0
+     }
+    }
+   ],
+   "buffers": "vulkan",
+   "summary": {
+    "moving": {
+     "client CPU us/frame": {
+      "median": 308.6458733333334,
+      "min": 282.14643333333333,
+      "max": 345.5409133333333
+     },
+     "compositor CPU us/frame": {
+      "median": 489.37081,
+      "min": 442.92682,
+      "max": 515.3538000000001
+     },
+     "client GPU us/frame": {
+      "median": 1759.72444,
+      "min": 976.3631,
+      "max": 1952.3678266666666
+     },
+     "compositor GPU us/frame": {
+      "median": 365.97971666666666,
+      "min": 292.12909333333334,
+      "max": 589.94796
+     },
+     "client CPU %": {
+      "median": 0.925285577714392,
+      "min": 0.8458148423450672,
+      "max": 1.035808889832449
+     },
+     "compositor CPU %": {
+      "median": 1.4671230168879927,
+      "min": 1.3279165114092613,
+      "max": 1.544992623542797
+     },
+     "client user Minstr/frame": {
+      "median": 0.07387118,
+      "min": 0.07386993333333333,
+      "max": 0.0738718
+     },
+     "compositor user Minstr/frame": {
+      "median": 0.09183561333333333,
+      "min": 0.09154501333333333,
+      "max": 0.09207017333333334
+     },
+     "client user Minstr/s": {
+      "median": 2.2144055851951423,
+      "min": 2.2140811931283775,
+      "max": 2.2146638896889215
+     },
+     "compositor user Minstr/s": {
+      "median": 2.7532814556930614,
+      "min": 2.7446520208570324,
+      "max": 2.760203764631639
+     },
+     "client GPU %": {
+      "median": 5.274774644301663,
+      "min": 2.9269283745380483,
+      "max": 5.853233917592901
+     },
+     "compositor GPU %": {
+      "median": 1.0972048944104573,
+      "min": 0.8757814424231378,
+      "max": 1.7686931600940543
+     },
+     "client voluntary switches/s": {
+      "median": 59.95423690358268,
+      "min": 59.948207733938624,
+      "max": 60.14369390679905
+     },
+     "client involuntary switches/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.19984434112279284
+     },
+     "compositor voluntary switches/s": {
+      "median": 119.91851203581514,
+      "min": 119.71718348341605,
+      "max": 120.12077443931517
+     },
+     "compositor involuntary switches/s": {
+      "median": 0.19987224723898755,
+      "min": 0.0,
+      "max": 0.5996098910466795
+     },
+     "client run queue wait %": {
+      "median": 0.0017291376699656873,
+      "min": 0.0008422523359259263,
+      "max": 0.006156596748491203
+     },
+     "client Pss MiB": {
+      "median": 18.00244140625,
+      "min": 14.322265625,
+      "max": 18.064453125
+     },
+     "client Rss MiB": {
+      "median": 31.4921875,
+      "min": 31.3671875,
+      "max": 31.51953125
+     },
+     "client swapped Pss MiB": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor Pss MiB": {
+      "median": 64.0517578125,
+      "min": 52.4296875,
+      "max": 64.2138671875
+     },
+     "frames/s": {
+      "median": 30.000079235596793,
+      "min": 29.99934506597612,
+      "max": 30.00062326395504
+     },
+     "interval p50 ms": {
+      "median": 33.332873000000006,
+      "min": 33.330223,
+      "max": 33.33902
+     },
+     "interval p95 ms": {
+      "median": 33.5194648,
+      "min": 33.4289946,
+      "max": 33.7213952
+     },
+     "interval p99 ms": {
+      "median": 33.70414434,
+      "min": 33.44189068,
+      "max": 33.8843674
+     },
+     "interval max ms": {
+      "median": 33.8573715,
+      "min": 33.446349,
+      "max": 54.021042
+     },
+     "damaged area %": {
+      "median": 100.0,
+      "min": 100.0,
+      "max": 100.0
+     },
+     "rectangles": {
+      "median": 1.0,
+      "min": 1.0,
+      "max": 1.0
+     },
+     "second buffer %": {
+      "median": 66.66666666666666,
+      "min": 66.66666666666666,
+      "max": 66.66666666666666
+     }
+    },
+    "paused": {
+     "client CPU %": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor CPU %": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "client user Minstr/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor user Minstr/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "client GPU %": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor GPU %": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "client voluntary switches/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "client involuntary switches/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor voluntary switches/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor involuntary switches/s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "client run queue wait %": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "client Pss MiB": {
+      "median": 12.0966796875,
+      "min": 12.0966796875,
+      "max": 12.0966796875
+     },
+     "client Rss MiB": {
+      "median": 25.0078125,
+      "min": 25.0078125,
+      "max": 25.0078125
+     },
+     "client swapped Pss MiB": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0
+     },
+     "compositor Pss MiB": {
+      "median": 64.1455078125,
+      "min": 64.1455078125,
+      "max": 64.1455078125
+     }
+    }
+   }
+  }
+ ],
+ "idle_summary": {
+  "compositor CPU %": {
+   "median": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "compositor user Minstr/s": {
+   "median": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "compositor GPU %": {
+   "median": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "compositor voluntary switches/s": {
+   "median": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "compositor involuntary switches/s": {
+   "median": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
+  "compositor Pss MiB": {
+   "median": 71.5791015625,
+   "min": 56.5478515625,
+   "max": 71.7734375
+  }
+ }
+}

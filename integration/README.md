@@ -39,7 +39,9 @@ make install
 ~/.local/bin/koi-wallpaper
 ```
 
-The C++ renderer uses Wayland shared memory by default and updates damaged regions. To try the optional Vulkan compute renderer, run `KOI_RENDERER=vulkan ~/.local/bin/koi-wallpaper`. The music helper needs a PulseAudio or PipeWire-Pulse output. The optional `koi-pond gui` colour editor uses GTK 3, PyGObject, Pycairo and pyudev.
+The CPU renderer uses direct buffers when the compositor and AMD driver support them, `/dev/udmabuf` is accessible and the width is a multiple of 64 pixels. Otherwise it uses Wayland shared memory. To force shared memory, run `KOI_BUFFERS=shm ~/.local/bin/koi-wallpaper`. To try Vulkan, run `KOI_RENDERER=vulkan ~/.local/bin/koi-wallpaper`.
+
+The music helper needs a PulseAudio or PipeWire-Pulse output. The optional `koi-pond gui` colour editor uses GTK 3, PyGObject, Pycairo and pyudev.
 
 ## Start at login
 
