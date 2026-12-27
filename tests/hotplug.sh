@@ -3,7 +3,7 @@
 set -euo pipefail
 root=$(mktemp -d)
 cleanup() {
-    if [[ -n ${wall:-} ]]; then kill "$wall" 2>/dev/null || true; fi
+    if [[ -n ${wall:-} ]]; then kill -CONT "$wall" 2>/dev/null || true; kill "$wall" 2>/dev/null || true; fi
     if [[ -n ${sw:-} ]]; then kill "$sw" 2>/dev/null || true; fi
     wait || true
     rm -rf "$root"
@@ -31,6 +31,22 @@ for _ in {1..100}; do
     sleep .05
 done
 grep -q 'AC still' "$root/log"
+# Queue more resizes than there are buffers before the paused client can
+# dispatch a release. Only the last size matters once it catches up.
+kill -STOP "$wall"
+for width in 801 802 803; do
+    swaymsg -q -- output HEADLESS-1 mode --custom "${width}x600@60Hz"
+done
+kill -CONT "$wall"
+for _ in {1..100}; do
+    if grep -q 'create_buffer(.* 803, 600,' "$root/trace"; then break; fi
+    sleep .03
+done
+grep -q 'create_buffer(.* 803, 600,' "$root/trace" || {
+    echo 'Paused wallpaper missed the final size'
+    grep -E 'configure\(|create_buffer\(|wl_buffer.*release' "$root/trace" | tail -16
+    exit 1
+}
 swaymsg -q output HEADLESS-2 unplug
 for _ in {1..100}; do
     if grep -Eq 'wl_output[@#][0-9]+\.release\(' "$root/trace"; then

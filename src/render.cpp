@@ -88,7 +88,11 @@ bool App::render_output_shm(Output &o, bool is_animation) {
         slot_idx = 1;
         o.slot1_idle_frames = 0;
     } else {
-        return false; // Both busy; drop frame cleanly
+        // Animation gets another tick. A paused resize or palette change
+        // has to wait for a buffer release and the next call to settle().
+        if (!is_animation)
+            o.needs_static_redraw = true;
+        return false;
     }
 
     ShmBuffer &buf = o.slots[slot_idx];
@@ -173,7 +177,7 @@ bool App::render_output(Output &o, bool is_animation) {
 // Leave a still frame behind in ordinary shared memory, so that everything the
 // animation needed can be freed.
 void App::settle(Output &o) {
-    if (o.vk_out.swapchain || !o.still) {
+    if (o.vk_out.swapchain || !o.still || o.needs_static_redraw) {
         o.vk_out.destroy();
         render_output(o, false);
         if (display)
