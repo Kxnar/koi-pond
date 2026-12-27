@@ -7,6 +7,7 @@
 #ifndef KOI_TEXT_ONLY
 #include "glyph_atlas.hpp"
 #include <dlfcn.h>
+#include <memory>
 #endif
 
 namespace koi {
@@ -157,7 +158,36 @@ struct Pond {
         return glyph_data + (size_t(int(c) - 33) * size_t(ch) + size_t(y)) * size_t(cw);
     }
 
-    void prepareGlyphs() {
+    // Cairo's toy face can reuse the first size's Fontconfig hinting rules.
+    // Match each font size separately and reuse its face across resizes.
+    bool selectSizedFont(void *lib, void *cr) const {
+        auto init = reinterpret_cast<int (*)()>(dlsym(lib, "FcInit"));
+        auto parse = reinterpret_cast<void *(*)(const unsigned char *)>(dlsym(lib, "FcNameParse"));
+        auto drop = reinterpret_cast<void (*)(void *)>(dlsym(lib, "FcPatternDestroy"));
+        auto create = reinterpret_cast<void *(*)(void *)>(dlsym(lib, "cairo_ft_font_face_create_for_pattern"));
+        auto set = reinterpret_cast<void (*)(void *, void *)>(dlsym(lib, "cairo_set_font_face"));
+        auto destroy = reinterpret_cast<void (*)(void *)>(dlsym(lib, "cairo_font_face_destroy"));
+        if (!init || !parse || !drop || !create || !set || !destroy)
+            return false;
+        // Font size depends only on cell width. Bound the cache even for
+        // unusually large virtual outputs.
+        static thread_local std::array<std::shared_ptr<void>, 64> faces;
+        std::shared_ptr<void> temporary;
+        auto &face = size_t(cw) < faces.size() ? faces[cw] : temporary;
+        if (!face) {
+            if (!init())
+                return false;
+            auto pattern = parse(reinterpret_cast<const unsigned char *>("DejaVu Sans Mono:weight=bold"));
+            if (!pattern)
+                return false;
+            face.reset(create(pattern), destroy);
+            drop(pattern);
+        }
+        set(cr, face.get());
+        return true;
+    }
+
+    void prepareGlyphs(bool keepLibrary = false) {
         if (glyph_data)
             return;
         if (cw == kAtlasW && ch == kAtlasH) {
@@ -167,7 +197,14 @@ struct Pond {
             bool rendered = false;
             // Unloading Cairo strands its font caches on every resize. Keep
             // one handle for the process, loaded only for non-atlas sizes.
-            static void *const lib = dlopen("libcairo.so.2", RTLD_LAZY | RTLD_LOCAL);
+            auto load = [] { return dlopen("libcairo.so.2", RTLD_LAZY | RTLD_LOCAL); };
+            void *lib;
+            if (keepLibrary) {
+                static void *const shared = load();
+                lib = shared;
+            } else {
+                lib = load();
+            }
             if (lib) {
                 struct Extents {
                     double x_bearing, y_bearing, width, height, x_advance, y_advance;
@@ -207,7 +244,8 @@ struct Pond {
                     show_text && flush && get_data && get_stride && cr_destroy && surf_destroy) {
                     void *s = surf_create(2 /* CAIRO_FORMAT_A8 */, cw, ch);
                     void *cr = cr_create(s);
-                    select_font(cr, "DejaVu Sans Mono", 0 /* NORMAL */, 1 /* BOLD */);
+                    if (!keepLibrary || !selectSizedFont(lib, cr))
+                        select_font(cr, "DejaVu Sans Mono", 0 /* NORMAL */, 1 /* BOLD */);
                     font_size(cr, cw * 1.61);
                     void *opts = opts_create();
                     set_aa(opts, 2 /* GRAY */);
@@ -234,6 +272,8 @@ struct Pond {
                     surf_destroy(s);
                     rendered = true;
                 }
+                if (!keepLibrary)
+                    dlclose(lib);
             }
             if (!rendered) {
                 // Bilinear resample from baked 7x12 atlas if Cairo isn't installed.

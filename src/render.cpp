@@ -148,8 +148,10 @@ bool App::render_output_shm(Output &o, bool is_animation) {
 bool App::render_output(Output &o, bool is_animation) {
     if (!o.configured || o.width < 8 || o.height < 8 || !has_cfg)
         return false;
-    if (!o.pond || o.pond->w != o.width || o.pond->h != o.height)
+    if (!o.pond || o.pond->w != o.width || o.pond->h != o.height) {
         o.pond = std::make_unique<Pond>(o.width, o.height, true);
+        o.pond->prepareGlyphs(true);
+    }
     o.pond->weather = cfg.weather;
     if (is_animation && ensure_vk(o)) {
         if (o.vk_out.render(current_t(), cfg.colors, *o.pond)) {
