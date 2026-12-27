@@ -1,0 +1,37 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+name=wasi-sdk-25.0-x86_64-linux
+cache=${XDG_CACHE_HOME:-"$HOME/.cache"}/koi-web
+sdk=${WASI_SDK_PATH:-"$cache/$name"}
+if [ ! -x "$sdk/bin/clang++" ]; then
+    if [ -n "${WASI_SDK_PATH:-}" ] || [ "$(uname -sm)" != 'Linux x86_64' ]; then
+        echo "Set WASI_SDK_PATH to the extracted WASI SDK 25 directory" >&2
+        exit 1
+    fi
+    mkdir -p "$cache"
+    curl -fsSL --retry 3 "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-25/$name.tar.gz" -o "$cache/$name.tar.gz"
+    echo "52640dde13599bf127a95499e61d6d640256119456d1af8897ab6725bcf3d89c  $cache/$name.tar.gz" | sha256sum -c -
+    tar -xzf "$cache/$name.tar.gz" -C "$cache"
+    rm "$cache/$name.tar.gz"
+fi
+
+mkdir -p build/site
+# Read the project's public palettes without consulting desktop settings.
+python3 - > build/palettes.hpp <<'PY'
+import pathlib, re, tomllib
+reference = tomllib.loads(pathlib.Path('pond.toml').read_text())['reference']
+golden = pathlib.Path('tests/golden.cpp').read_text()
+print('constexpr uint32_t palettes[][koi::Eye + 1] = {')
+print('    {', ', '.join('0x' + c[1:] for c in reference.values()), '},')
+for name in ('kPalAlt', 'kPalSameWater'):
+    body = re.search(rf'\b{name}\[.*?\] = \{{([^}}]+)\}};', golden)[1]
+    assert len(body.split(',')) == len(reference)
+    print('    {', body, '},')
+print('};')
+PY
+"$sdk/bin/clang++" -std=c++17 -O3 -fno-exceptions -fno-rtti -ffp-contract=off \
+    -Iinclude -Ibuild -mexec-model=reactor -Wl,--strip-all,--threads=2 \
+    -Wl,--export=resize,--export=configure,--export=pointer,--export=frame,--export=paint \
+    web/pond.cpp -o build/site/pond.wasm
+cp web/index.html web/pond.js web/pond.css build/site/

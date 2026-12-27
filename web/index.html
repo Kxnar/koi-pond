@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Koi Pond</title>
+  <meta name="description" content="An interactive ASCII koi pond. Move the pointer to lead the fish, or tap the water to make ripples.">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="pond.css">
+  <script type="module" src="pond.js"></script>
+</head>
+<body>
+  <canvas tabindex="0" aria-label="Three ASCII koi swimming between lily pads" aria-describedby="guide">
+    This pond requires canvas and WebAssembly.
+  </canvas>
+  <span id="aim" aria-hidden="true" hidden>+</span>
+  <p id="status" role="status">Loading pond…</p>
+  <footer>
+    <h1>Koi Pond</h1>
+    <a href="https://github.com/Kxnar/koi-pond">GitHub<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 12 12 4M4 4h8v8"/></svg></a>
+    <button id="options" aria-controls="panel" aria-expanded="false">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h3m3 0h6M2 11h6m3 0h3"/><circle cx="6.5" cy="5" r="1.5"/><circle cx="9.5" cy="11" r="1.5"/></svg>Options
+    </button>
+    <section id="panel" aria-label="Pond options" hidden>
+      <label>Palette<select id="palette">
+        <option>Original</option><option>Lagoon</option><option>Bright</option>
+      </select></label>
+      <label>Weather<select id="weather">
+        <option>Clear</option><option>Rain</option><option>Snow</option><option>Breeze</option>
+      </select></label>
+      <label>Light<select id="light">
+        <option>Day</option><option>Dawn</option><option>Dusk</option><option>Night</option>
+      </select></label>
+      <label>Chase<input id="chase" type="checkbox"></label>
+      <p id="guide">Move or drag to lead the koi. Tap for ripples. Use the arrow keys to steer, Enter to splash and Space to pause or play.</p>
+    </section>
+    <button id="toggle" aria-label="Pause" title="Pause (Space)">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3v10M11 3v10"/></svg>
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5 13 8l-9 5.5Z"/></svg>
+    </button>
+  </footer>
+</body>
+</html>

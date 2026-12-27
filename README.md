@@ -2,6 +2,8 @@
 
 An animated ASCII pond for your terminal or Wayland desktop. The koi can follow your cursor, chase one another and make ripples in time with your music.
 
+[Try it in your browser](https://kxnar.github.io/koi-pond/)
+
 ![Three ASCII koi swimming between lily pads](assets/preview.gif)
 
 ## Run it
