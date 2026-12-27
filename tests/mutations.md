@@ -19,9 +19,9 @@ The first run killed 28/31 mutants and exposed three real test gaps:
   on valid weather replies. Added semantic assertions on all six `weather_reply`
   corpus seeds.
 
-## Current run (`python3 tests/mutate.py -j 3 --markdown`)
+## Integrated renderer (`python3 tests/mutate.py -j 4 --markdown`)
 
-31/31 killed, 0 survived, 0 errors (165.0 s wall time with 3 parallel workers).
+All 31 faults were caught. No build errors or timeouts. Where an operation has separate scalar and vector implementations, the script changes both.
 
 | # | Area | Mutation | Fault | Status | Caught by |
 |---|------|----------|-------|--------|-----------|
@@ -47,7 +47,7 @@ The first run killed 28/31 mutants and exposed three real test gaps:
 | 20 | cell diff | `diff_two_buffer_bug` | report damage against buffer instead of shown frame | **KILLED** | `test-damage (SIGABRT)` |
 | 21 | cell diff | `diff_ignore_water_change` | forget full-screen damage when water colour changes | **KILLED** | `test-damage (SIGABRT)` |
 | 22 | blit | `blit_alpha_255` | drop 255->256 alpha scaling in glyph blend | **KILLED** | `test-golden: FAIL [size_1080p_t0] first differing pixel (603,4)` |
-| 23 | blit | `blit_skip_top_clear` | leave stale pixels above shorter replacement glyph | **KILLED** | `test-damage (SIGABRT)` |
+| 23 | blit | `blit_skip_top_clear` | leave stale rows when replacing a glyph | **KILLED** | `test-damage (SIGABRT)` |
 | 24 | blit | `blit_oob_right_edge` | write past right edge on non-multiple widths | **KILLED** | `test-damage (SIGABRT)` |
 | 25 | damage cover | `cover_miss_tail_col` | skip rightmost column in scalar tail loop | **KILLED** | `test-damage (SIGABRT)` |
 | 26 | damage cover | `cover_span_short_by_1` | truncate every damage span by 1 cell | **KILLED** | `test-damage (SIGABRT)` |

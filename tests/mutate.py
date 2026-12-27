@@ -30,6 +30,9 @@ class Mutation:
     note: str
     # Which fast tests to build & run (fastest likely killers first).
     suite: str  # "render", "damage", "parser", "config"
+    # Some faults have to touch both the scalar and vector implementations.
+    matches: int = 1
+    extra: tuple[str, str] | None = None
 
 
 MUTATIONS: list[Mutation] = [
@@ -70,6 +73,7 @@ MUTATIONS: list[Mutation] = [
         "clamp(.94 - .43 * dd * dd + .07 * fleck + 1.1 * v - .24 * u5)",
         "invert dorsal/ventral body shading",
         "render",
+        matches=2,
     ),
     Mutation(
         "fish_pattern_thresh",
@@ -79,6 +83,7 @@ MUTATIONS: list[Mutation] = [
         "if (pattern > .25 || ex * ex + ey * ey < .0025)",
         "shift koi scarlet pattern threshold",
         "render",
+        matches=2,
     ),
     Mutation(
         "fish_drop_second_eye",
@@ -93,8 +98,8 @@ MUTATIONS: list[Mutation] = [
         "fish_tail_root_mark",
         "fish",
         "include/pond.hpp",
-        "            if (tail && u < .13)\n                c = '+';",
-        "            if (tail && u < .05)\n                c = '+';",
+        "if (u < .13)",
+        "if (u < .05)",
         "shrink tail-base '+' mark threshold",
         "render",
     ),
@@ -177,10 +182,11 @@ MUTATIONS: list[Mutation] = [
         "water_wave_thresh",
         "rings/waves",
         "include/pond.hpp",
-        "row[x] = ink(f > .48 ? '~' : '-', Wave, f * amp);",
-        "row[x] = ink(f > .55 ? '~' : '-', Wave, f * amp);",
+        "f > .48 ? '~' : '-'",
+        "f > .55 ? '~' : '-'",
         "raise wave crest '~' threshold",
         "render",
+        extra=("_mm256_set1_pd(.48)", "_mm256_set1_pd(.55)"),
     ),
     Mutation(
         "ring_drop_second_crest",
@@ -205,8 +211,10 @@ MUTATIONS: list[Mutation] = [
         "diff_char_only_skip",
         "cell diff",
         "include/pond.hpp",
-        "                if (!full && cell == prev)\n                    continue;",
-        "                if (!full && cell.ch == prev.ch)\n                    continue;",
+        "if (!n)\n                continue;",
+        "if (!full) n = std::remove_if(diff_cols.begin(), diff_cols.begin() + n,\n"
+        "                [&](int x) { return grow[x].ch == prow[x].ch; }) - diff_cols.begin();\n"
+        "            if (!n) continue;",
         "skip redraw when only cell colour changes",
         "damage",
     ),
@@ -233,8 +241,8 @@ MUTATIONS: list[Mutation] = [
         "blit_alpha_255",
         "blit",
         "include/pond.hpp",
-        "dst[i] = mix256(water_rgb, cell.rgb, a + (a >> 7));",
-        "dst[i] = mix256(water_rgb, cell.rgb, a);",
+        "trow[x] = uint16_t(a + (a >> 7));",
+        "trow[x] = uint16_t(a);",
         "drop 255->256 alpha scaling in glyph blend",
         "render",
     ),
@@ -242,19 +250,21 @@ MUTATIONS: list[Mutation] = [
         "blit_skip_top_clear",
         "blit",
         "include/pond.hpp",
-        "                    for (int j = clear_top; j < y0; j++)\n                        std::fill_n(buffer + (py0 + j) * w + px, end, water_rgb);",
-        "                    for (int j = clear_top; j < clear_top; j++)\n                        std::fill_n(buffer + (py0 + j) * w + px, end, water_rgb);",
-        "leave stale pixels above shorter replacement glyph",
+        "while (clear_mask) {",
+        "while (clear_mask && !cell.ch) {",
+        "leave stale rows when replacing a glyph",
         "damage",
+        matches=2,
     ),
     Mutation(
         "blit_oob_right_edge",
         "blit",
         "include/pond.hpp",
-        "                int end = std::min(cw, w - px);",
-        "                int end = cw;",
+        "int end = std::min(cw, w - px);",
+        "int end = cw;",
         "write past right edge on non-multiple widths",
         "render",
+        matches=3,
     ),
     # --- damage cover ---
     Mutation(
@@ -360,19 +370,16 @@ def summarize_failure(test_name: str, rc: int, stdout: str, stderr: str) -> str:
 
 
 def run_cmd(cmd: list[str], cwd: Path, timeout: int = 45, env=None) -> tuple[int, str, str]:
-    try:
-        p = subprocess.run(
-            cmd,
-            cwd=cwd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=timeout,
-            env=env,
-        )
-        return p.returncode, p.stdout, p.stderr
-    except subprocess.TimeoutExpired:
-        return -9, "", "timeout"
+    p = subprocess.run(
+        cmd,
+        cwd=cwd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=timeout,
+        env=env,
+    )
+    return p.returncode, p.stdout, p.stderr
 
 
 def setup_sandbox(dst: Path) -> None:
@@ -392,10 +399,15 @@ def run_one(mut: Mutation, work_root: Path) -> tuple[Mutation, str, str, float]:
         setup_sandbox(sandbox)
         target = sandbox / mut.relpath
         text = target.read_text()
-        count = text.count(mut.old)
-        if count != 1:
-            return mut, "ERROR", f"expected 1 match for pattern, found {count}", time.monotonic() - t0
-        target.write_text(text.replace(mut.old, mut.new, 1))
+        edits = [(mut.old, mut.new, mut.matches)]
+        if mut.extra:
+            edits.append((*mut.extra, 1))
+        for old, new, expected in edits:
+            count = text.count(old)
+            if count != expected:
+                return mut, "ERROR", f"expected {expected} matches for {old!r}, found {count}", time.monotonic() - t0
+            text = text.replace(old, new)
+        target.write_text(text)
 
         cxx = [
             "g++",
@@ -458,6 +470,8 @@ def run_one(mut: Mutation, work_root: Path) -> tuple[Mutation, str, str, float]:
                 return mut, "KILLED", summarize_failure(tname, rc, out, err), time.monotonic() - t0
 
         return mut, "SURVIVED", "passed all fast tests", time.monotonic() - t0
+    except subprocess.TimeoutExpired as exc:
+        return mut, "ERROR", f"{exc.cmd[0]} timed out", time.monotonic() - t0
     finally:
         shutil.rmtree(sandbox, ignore_errors=True)
 
