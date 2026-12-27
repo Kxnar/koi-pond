@@ -78,9 +78,16 @@ async function check(browser, width, height) {
   assert.notEqual(await pixels(), frozen);
   await page.keyboard.press('Space');
   const paused = await pixels();
+  const [w, h] = await canvas.evaluate(c => [c.width, c.height]);
   await page.setViewportSize({ width: height, height: width });
-  await page.clock.runFor(100);
-  assert.notEqual(await pixels(), paused);
+  // Chromium delivers resize independently of the simulated clock. Rotation
+  // preserves the scale, so wait for both backing dimensions to swap.
+  await page.locator(`canvas[width="${h}"][height="${w}"]`).waitFor({ state: 'attached', timeout: 5000 });
+  const rotated = await pixels();
+  assert.notEqual(rotated, paused);
+  await page.clock.runFor(500);
+  assert.equal(await pixels(), rotated);
+  assert.equal(await page.locator('#toggle').getAttribute('aria-label'), 'Play');
   assert.deepEqual(errors, []);
   await page.close();
   console.log(`Passed ${width}×${height}`);
