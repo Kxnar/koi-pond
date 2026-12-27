@@ -1,14 +1,31 @@
 #pragma once
+#include "damage.hpp"
 #include "weather.hpp"
+#if defined(__x86_64__)
+#include <immintrin.h>
+#endif
 #ifndef KOI_TEXT_ONLY
 #include "glyph_atlas.hpp"
 #include <dlfcn.h>
 #endif
 
 namespace koi {
-struct DamageRect {
-    int x, y, w, h;
-};
+inline bool &forcePortableDispatch() {
+    static bool force = false;
+    return force;
+}
+inline bool useAvx2() {
+#if defined(__x86_64__)
+    static const bool supported = [] {
+        __builtin_cpu_init();
+        return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("bmi") &&
+               __builtin_cpu_supports("bmi2");
+    }();
+    return supported && !forcePortableDispatch();
+#else
+    return false;
+#endif
+}
 // Optional geometry shared by the desktop renderers and the Hyprlock label.
 // Directions are sampled along the fish's actual trail, before its tail beat.
 constexpr int segments = 38;
@@ -39,10 +56,21 @@ struct Pond {
     double unit;
     const uint32_t *pal = nullptr;
     std::vector<Cell> grid, previous;
+    // Damage is relative to the last frame sent to the compositor. That can be
+    // newer than the contents of the buffer being drawn.
+    std::vector<Cell> shown;
+    uint32_t shown_water = ~0u;
+    DamageCover cover;
     const uint8_t *glyph_data = nullptr;
     std::vector<uint8_t> glyph_buf;
     std::array<int8_t, 128> glyph_ymin{};
     std::array<int8_t, 128> glyph_ymax{};
+    std::array<uint64_t, 128> glyph_row_mask{};
+    int glyph_t_stride = 0;
+    std::vector<uint16_t> glyph_t;
+    std::vector<uint8_t> glyph_xmin;
+    std::vector<uint8_t> glyph_xend;
+    std::vector<int> diff_cols;
     std::vector<Route> paths;
     uint32_t old_water = ~0u;
 
@@ -71,10 +99,9 @@ struct Pond {
     bool snowy_lilies = false;
     std::array<uint32_t, Eye + 1> winter_pal{};
 
-    struct Sample {
-        float u, v, dist;
-    };
-    std::vector<Sample> samples_buf;
+    std::vector<float> sample_u;
+    std::vector<float> sample_v;
+    std::vector<float> sample_d2;
 
     static constexpr int spine_count = segments;
     struct SharedLUT {
@@ -101,9 +128,9 @@ struct Pond {
             }
         }
     };
+    static inline const SharedLUT kSharedLut{};
     static const SharedLUT &lut() {
-        static const SharedLUT s;
-        return s;
+        return kSharedLut;
     }
 
     struct CellSize { int width, height; };
@@ -233,21 +260,41 @@ struct Pond {
         }
         glyph_ymin.fill(int8_t(std::min(127, ch)));
         glyph_ymax.fill(-1);
+        glyph_row_mask.fill(0);
+        glyph_t_stride = std::max(8, cw);
+        glyph_t.assign(94u * size_t(ch) * size_t(glyph_t_stride), 0);
+        glyph_xmin.assign(94u * size_t(ch), uint8_t(std::min(255, cw)));
+        glyph_xend.assign(94u * size_t(ch), 0);
         for (int c = 33; c < 127; c++) {
             int ymin = ch, ymax = -1;
+            uint64_t rmask = 0;
+            size_t gi = size_t(c - 33);
             for (int y = 0; y < ch; y++) {
                 const uint8_t *row = glyphRow(char(c), y);
+                uint16_t *trow = &glyph_t[(gi * size_t(ch) + size_t(y)) * size_t(glyph_t_stride)];
+                int xmin = cw, xend = 0;
                 for (int x = 0; x < cw; x++) {
-                    if (row[x]) {
-                        if (y < ymin)
-                            ymin = y;
-                        ymax = y;
-                        break;
+                    uint32_t a = row[x];
+                    trow[x] = uint16_t(a + (a >> 7));
+                    if (a) {
+                        if (x < xmin)
+                            xmin = x;
+                        xend = x + 1;
                     }
+                }
+                glyph_xmin[gi * size_t(ch) + size_t(y)] = uint8_t(std::min(255, xmin));
+                glyph_xend[gi * size_t(ch) + size_t(y)] = uint8_t(std::min(255, xend));
+                if (xend > 0) {
+                    if (y < ymin)
+                        ymin = y;
+                    ymax = y;
+                    if (y < 64)
+                        rmask |= (uint64_t(1) << y);
                 }
             }
             glyph_ymin[c] = int8_t(std::min(127, ymin));
             glyph_ymax[c] = int8_t(std::min(127, ymax));
+            glyph_row_mask[c] = rmask;
         }
     }
 #endif
@@ -257,10 +304,18 @@ struct Pond {
         grid.shrink_to_fit();
         previous.clear();
         previous.shrink_to_fit();
-        samples_buf.clear();
-        samples_buf.shrink_to_fit();
+        shown.clear();
+        shown.shrink_to_fit();
+        sample_u.clear();
+        sample_u.shrink_to_fit();
+        sample_v.clear();
+        sample_v.shrink_to_fit();
+        sample_d2.clear();
+        sample_d2.shrink_to_fit();
         lily_cells.clear();
         lily_cells.shrink_to_fit();
+        diff_cols.clear();
+        diff_cols.shrink_to_fit();
         lily_pal_valid = false;
         old_water = ~0u;
     }
@@ -427,7 +482,76 @@ struct Pond {
     }
     inline Cell ink(char c, Ink role, double light) { return {mix(pal[Water], pal[role], light), c}; }
 
+    // Every wave uses the same two colors. Cache the exact mix256 results.
+    // With 0 < f <= 1.12 and amp <= .83 the weight always fits the table.
+    std::array<uint32_t, 257> wave_colors{};
+    uint32_t wave_bg = 0, wave_fg = 0;
+
+#if defined(__x86_64__)
+    // Convert four double comparison results to one mask for four packed cells.
+    __attribute__((target("avx2"))) static __m128i cellMask(__m256d test) {
+        const __m256i lanes = _mm256_setr_epi32(0, 2, 4, 6, 0, 0, 0, 0);
+        return _mm256_castsi256_si128(_mm256_permutevar8x32_epi32(_mm256_castpd_si256(test), lanes));
+    }
+
+    // Return the first column still to draw, with its position for the scalar tail.
+    __attribute__((target("avx2,bmi,bmi2"))) int waveRowAvx2(Cell *row, int x, int x1, double &position,
+                                                             double du, double phase, double base_f,
+                                                             double amp) const {
+        double u = position;
+        const __m256d base = _mm256_set1_pd(base_f);
+        const __m256d angle = _mm256_set1_pd(phase);
+        const __m256d scale = _mm256_set1_pd(amp * 256);
+        for (; x + 3 <= x1; x += 4) {
+            // Preserve scalar rounding of successive positions.
+            double a = u, b = a + du, c = b + du, d = c + du;
+            u = d + du;
+            __m256d pos = _mm256_setr_pd(a, b, c, d);
+            __m256d q = _mm256_sub_pd(base, _mm256_mul_pd(pos, pos));
+            if (!_mm256_movemask_pd(_mm256_cmp_pd(q, _mm256_set1_pd(-.12), _CMP_GT_OQ))) {
+                if (a > 0)
+                    return x1 + 1;
+                continue;
+            }
+
+            // Match sin_fast, including the float subtraction before interpolation.
+            __m256d arg = _mm256_add_pd(angle, _mm256_mul_pd(pos, _mm256_set1_pd(5)));
+            __m256d p = _mm256_mul_pd(arg, _mm256_set1_pd(inv_two_pi));
+            __m256d idx = _mm256_mul_pd(_mm256_sub_pd(p, _mm256_floor_pd(p)), _mm256_set1_pd(TrigLUT::N));
+            __m128i vi = _mm256_cvttpd_epi32(idx);
+            __m256d frac = _mm256_sub_pd(idx, _mm256_cvtepi32_pd(vi));
+            __m128 lo = _mm_i32gather_ps(kTrigLut.table, vi, 4);
+            // A tiny negative phase can round to exactly one turn after wrapping.
+            __m128i next = _mm_min_epi32(_mm_add_epi32(vi, _mm_set1_epi32(1)), _mm_set1_epi32(TrigLUT::N));
+            __m128 hi = _mm_i32gather_ps(kTrigLut.table, next, 4);
+            __m256d sin =
+                _mm256_add_pd(_mm256_cvtps_pd(lo), _mm256_mul_pd(_mm256_cvtps_pd(_mm_sub_ps(hi, lo)), frac));
+            __m256d f = _mm256_add_pd(q, _mm256_mul_pd(_mm256_set1_pd(.12), sin));
+
+            __m128i mask = cellMask(_mm256_cmp_pd(f, _mm256_setzero_pd(), _CMP_GT_OQ));
+            __m128i bright = cellMask(_mm256_cmp_pd(f, _mm256_set1_pd(.48), _CMP_GT_OQ));
+            __m128i weight = _mm256_cvttpd_epi32(_mm256_mul_pd(f, scale));
+            __m128i rgb = _mm_i32gather_epi32(reinterpret_cast<const int *>(wave_colors.data()),
+                                              _mm_and_si128(weight, mask), 4);
+            __m128i ch = _mm_blendv_epi8(_mm_set1_epi32(Cell{0, '-'}.bits()),
+                                         _mm_set1_epi32(Cell{0, '~'}.bits()), bright);
+            _mm_maskstore_epi32(reinterpret_cast<int *>(row + x), mask, _mm_or_si128(ch, rgb));
+        }
+        position = u;
+        return x;
+    }
+#endif
+
     void water(double t) {
+        if (wave_bg != pal[Water] || wave_fg != pal[Wave]) {
+            wave_bg = pal[Water];
+            wave_fg = pal[Wave];
+            for (unsigned i = 0; i < wave_colors.size(); ++i)
+                wave_colors[i] = mix256(wave_bg, wave_fg, i);
+        }
+#if defined(__x86_64__)
+        const bool avx2 = useAvx2();
+#endif
         double inv_ch = 1.0 / ch;
         for (int i = 0; i < 31; i++) {
             const auto &wc = waves[i];
@@ -443,19 +567,27 @@ struct Pond {
             double du = cw * wc.inv_span;
             for (int y = y0; y <= y1; y++) {
                 double v = ((y + .5) * ch - cy) * inv_ch;
-                double base_u =
-                    ((x0 + .5) * cw - cx) * wc.inv_span + .21 * v + .18 * fsin(phase + v * .81);
                 double base_f = 1.0 - .157 * v * v;
+                if (base_f <= -.12)
+                    continue;
+                double u = ((x0 + .5) * cw - cx) * wc.inv_span + .21 * v + .18 * fsin(phase + v * .81);
                 double amp = .56 + .27 * fsin(phase + v * .4);
                 Cell *row = &grid[y * cols];
-                double u = base_u;
-                for (int x = x0; x <= x1; x++, u += du) {
+                int x = x0;
+#if defined(__x86_64__)
+                if (avx2)
+                    x = waveRowAvx2(row, x, x1, u, du, phase, base_f, amp);
+#endif
+                for (; x <= x1; x++, u += du) {
                     double q = base_f - u * u;
-                    if (q <= -.12)
+                    if (q <= -.12) {
+                        if (u > 0)
+                            break;
                         continue;
+                    }
                     double f = q + .12 * fsin(phase + u * 5);
                     if (f > 0)
-                        row[x] = ink(f > .48 ? '~' : '-', Wave, f * amp);
+                        row[x] = {wave_colors[int(f * amp * 256)], f > .48 ? '~' : '-'};
                 }
             }
         }
@@ -518,9 +650,33 @@ struct Pond {
         });
     }
 
-    // Sweep a fin out from the spine. The outer rays trail the inner ones.
-    void fin(Vec root, Vec axis, double len, double width, double sweep, double bend, Ink color,
-             double light, bool tail = false) {
+    // Intersect [rx0, rx1] with {x : lo <= val0 + x * slope <= hi} with a conservative margin.
+    static inline void clipStrip(double slope, double val0, double lo, double hi, int &rx0, int &rx1) {
+        double eps = 1e-6 * (abs(hi - lo) + 1.0);
+        double a = lo - eps - val0;
+        double b = hi + eps - val0;
+        if (slope > 1e-12) {
+            double lo_x = std::ceil(a / slope);
+            double hi_x = std::floor(b / slope);
+            if (lo_x > rx0)
+                rx0 = lo_x > rx1 ? rx1 + 1 : int(lo_x);
+            if (hi_x < rx1)
+                rx1 = hi_x < rx0 ? rx0 - 1 : int(hi_x);
+        } else if (slope < -1e-12) {
+            double lo_x = std::ceil(b / slope);
+            double hi_x = std::floor(a / slope);
+            if (lo_x > rx0)
+                rx0 = lo_x > rx1 ? rx1 + 1 : int(lo_x);
+            if (hi_x < rx1)
+                rx1 = hi_x < rx0 ? rx0 - 1 : int(hi_x);
+        } else if (val0 < lo - eps || val0 > hi + eps) {
+            rx0 = rx1 + 1;
+        }
+    }
+
+    template <bool Tail>
+    inline void finCore(Vec root, Vec axis, double len, double width, double sweep, double bend,
+                        Ink color, double light) {
         auto perp = axis.normal();
         double inv_len = 1.0 / len;
         double inv_width = 1.0 / width;
@@ -528,38 +684,107 @@ struct Pond {
         double rx = abs(axis.x) * (len * .55) + abs(perp.x) * max_lat + cw;
         double ry = abs(axis.y) * (len * .55) + abs(perp.y) * max_lat + ch;
         Vec mid = root + axis * (len * .5);
-        area(mid, rx, ry, [&](Cell &cell, Vec p) {
-            Vec q = p + axis * (len * .5);
-            double u = q.dot(axis) * inv_len;
-            if (u < 0 || u > 1.02)
-                return;
-            double centre = u * (sweep + bend * u);
-            double envelope;
-            if (tail) {
-                envelope = .15 + 1.04 * fsin(u * 1.39);
-            } else {
-                const auto &fin_env_lut = lut().fin_env;
-                double idx = u * (256.0 / 1.02);
-                int ii = int(idx);
-                if (ii >= 256)
-                    envelope = fin_env_lut[256];
-                else
-                    envelope = fin_env_lut[ii] + (fin_env_lut[ii + 1] - fin_env_lut[ii]) * (idx - ii);
+        int x0 = std::max(0, int((mid.x - rx) / cw));
+        int x1 = std::min(cols - 1, int((mid.x + rx) / cw));
+        int y0 = std::max(0, int((mid.y - ry) / ch));
+        int y1 = std::min(rows - 1, int((mid.y + ry) / ch));
+        if (x0 > x1 || y0 > y1)
+            return;
+        // Tight lateral bounds of centre(u) +- envelope(u) for u in [0, 1.02].
+        double c1 = 1.02 * (sweep + bend * 1.02);
+        double c_min = std::min(0.0, c1), c_max = std::max(0.0, c1);
+        if (bend != 0.0) {
+            double uv = -sweep / (2.0 * bend);
+            if (uv > 0.0 && uv < 1.02) {
+                double cv = uv * (sweep + bend * uv);
+                c_min = std::min(c_min, cv);
+                c_max = std::max(c_max, cv);
             }
-            double v = (q.dot(perp) * inv_width - centre) / envelope;
-            if (abs(v) > 1)
-                return;
-            double end = tail ? .57 + .43 * fsin(abs(v) * 2.15) : .96 + .04 * fcos(v * 5);
-            if (u > end)
-                return;
-            double slope =
-                sweep + 2 * bend * u + v * (tail ? 1.35 * fcos(u * 1.39) : 2.5 * fcos(u * pi));
-            double ray = fcos(v * (tail ? 18 : 11));
-            char c = ray < -.19 ? ':' : stroke(axis * len + perp * (width * slope));
-            if (tail && u < .13)
-                c = '+';
-            cell = ink(c, color, light * (.67 + .24 * ray + .15 * abs(v)) * (1 - .35 * u));
-        });
+        }
+        double max_env = Tail ? 1.20 : 1.02;
+        double lat_min = width * (c_min - max_env);
+        double lat_max = width * (c_max + max_env);
+        double half_len_ax = axis.x * (len * .5);
+        double half_len_ay = axis.y * (len * .5);
+        double qx0 = .5 * cw - mid.x + half_len_ax;
+        double slope_u = cw * axis.x;
+        double slope_lat = cw * perp.x;
+        const float *fin_env_lut = lut().fin_env.data();
+        const uint32_t water_rgb = pal[Water];
+        const uint32_t role_rgb = pal[color];
+
+        for (int y = y0; y <= y1; y++) {
+            double py = (y + .5) * ch - mid.y;
+            double qy = py + half_len_ay;
+            int rx0 = x0, rx1 = x1;
+            clipStrip(slope_u, qx0 * axis.x + qy * axis.y, 0.0, 1.02 * len, rx0, rx1);
+            if (rx0 > rx1)
+                continue;
+            clipStrip(slope_lat, qx0 * perp.x + qy * perp.y, lat_min, lat_max, rx0, rx1);
+            if (rx0 > rx1)
+                continue;
+            Cell *row = &grid[y * cols];
+            for (int x = rx0; x <= rx1; x++) {
+                double px = (x + .5) * cw - mid.x;
+                Vec q = {px + half_len_ax, qy};
+                double u = q.dot(axis) * inv_len;
+                if (u < 0 || u > 1.02)
+                    continue;
+                double centre = u * (sweep + bend * u);
+                double envelope;
+                if constexpr (Tail) {
+                    envelope = .15 + 1.04 * fsin(u * 1.39);
+                } else {
+                    double idx = u * (256.0 / 1.02);
+                    int ii = int(idx);
+                    if (ii >= 256)
+                        envelope = fin_env_lut[256];
+                    else
+                        envelope = fin_env_lut[ii] + (fin_env_lut[ii + 1] - fin_env_lut[ii]) * (idx - ii);
+                }
+                double v = (q.dot(perp) * inv_width - centre) / envelope;
+                if (abs(v) > 1)
+                    continue;
+                double end = Tail ? .57 + .43 * fsin(abs(v) * 2.15) : .96 + .04 * fcos(v * 5);
+                if (u > end)
+                    continue;
+                double slope =
+                    sweep + 2 * bend * u + v * (Tail ? 1.35 * fcos(u * 1.39) : 2.5 * fcos(u * pi));
+                double ray = fcos(v * (Tail ? 18 : 11));
+                char c = ray < -.19 ? ':' : stroke(axis * len + perp * (width * slope));
+                if constexpr (Tail) {
+                    if (u < .13)
+                        c = '+';
+                }
+                row[x] = {mix(water_rgb, role_rgb, light * (.67 + .24 * ray + .15 * abs(v)) * (1 - .35 * u)), c};
+            }
+        }
+    }
+
+#if defined(__x86_64__)
+    __attribute__((target("avx2,bmi,bmi2"), optimize("fp-contract=off")))
+    void finAvx2(Vec root, Vec axis, double len, double width, double sweep, double bend, Ink color,
+                 double light, bool tail) {
+        if (tail)
+            finCore<true>(root, axis, len, width, sweep, bend, color, light);
+        else
+            finCore<false>(root, axis, len, width, sweep, bend, color, light);
+    }
+#endif
+
+    // Sweep a fin out from the spine. The outer rays trail the inner ones.
+    void fin(Vec root, Vec axis, double len, double width, double sweep, double bend, Ink color,
+             double light, bool tail = false) {
+#if defined(__x86_64__)
+        if (useAvx2()) {
+            finAvx2(root, axis, len, width, sweep, bend, color, light, tail);
+            return;
+        }
+#endif
+        if (tail)
+            finCore<true>(root, axis, len, width, sweep, bend, color, light);
+        else
+            finCore<false>(root, axis, len, width, sweep, bend, color, light);
     }
 
     template<bool gpu = false> double routeDistance(int id, double t, double beat) const {
@@ -594,7 +819,8 @@ struct Pond {
                 double cs = gpu ? std::cos(sway) : fcos(sway);
                 double sn = gpu ? std::sin(sway) : fsin(sway);
                 Vec rot = dir * cs + dir.normal() * sn;
-                directions[i] = rot * (1.0 / rot.length());
+                double len = rot.length();
+                directions[i] = len > 0 ? rot * (1.0 / len) : Vec{1, 0};
                 spine[i] = spine[i - 1] + directions[i] * seg_len;
             }
         };
@@ -618,59 +844,46 @@ struct Pond {
         return effects && effects->fish[id].active ? beat + effects->fish[id].phase : beat;
     }
 
-    void fish(int id, double t) {
-        double L = sizes[id] * unit;
-        float inv_L = float(1.0 / L);
-        double beat = tailBeat(id, t);
-        double depth = .91 + .085 * fsin(t * .66 + id * 2.);
+#if defined(__x86_64__)
+    __attribute__((target("avx2,bmi,bmi2"), optimize("fp-contract=off")))
+    void fishBodyAvx2(int id, double L, double depth, const Vec *spine, const Vec *spine_dir,
+                      int x0, int y0, int x1, int y1, int stride, int row_stride) {
         constexpr int count = spine_count;
-        Vec spine[count + 1];
-        Vec spine_dir[count + 1];
-        buildSpine(id, t, beat, L, spine, spine_dir);
-        double seg_len = L * .758 / count;
-        Ink fins = id == 1 ? Honey : Fin;
-        for (double side : {-1., 1.}) {
-            for (int k : {12, 25}) {
-                double fk = k == 12 ? 1 : .66;
-                Vec dir = spine_dir[k], n = dir.normal() * side;
-                Vec root = spine[k] + n * (L * .064 * fk);
-                double ang = .79 + .19 * fsin(beat + side * .6 + k * .4);
-                fin(root, dir * fcos(ang) + n * fsin(ang), L * .154 * fk, L * .048 * fk, -.24 * side,
-                    -.69 * side, fins, .71 * depth);
-            }
-        }
-        Vec last = spine_dir[count];
-        fin(spine[count] - last * (L * .012), last, L * .265, L * .098, .48 * fsin(beat - 5.6),
-            1.02 * fsin(beat - 7.4), fins, .93 * depth, true);
-
-        // A cell belongs to its closest spine segment. Interpolate in fish space,
-        // so the pattern swims with the body instead of crawling across the grid.
-        double radius = .118 * L;
+        const double radius = .118 * L;
         const auto &seg_max_half = lut().seg_max_half;
         const auto &body_half_lut = lut().body_half;
-        int x0 = cols, y0 = rows, x1 = 0, y1 = 0;
-        for (int i = 0; i <= count; i++) {
-            double r_i = (i == 0 ? radius : std::min(radius, L * seg_max_half[i] * 1.12 + seg_len));
-            x0 = std::min(x0, int((spine[i].x - r_i) / cw));
-            x1 = std::max(x1, int((spine[i].x + r_i) / cw));
-            y0 = std::min(y0, int((spine[i].y - r_i) / ch));
-            y1 = std::max(y1, int((spine[i].y + r_i) / ch));
-        }
-        x0 = std::max(0, x0);
-        y0 = std::max(0, y0);
-        x1 = std::min(cols - 1, x1);
-        y1 = std::min(rows - 1, y1);
-        if (x1 < x0 || y1 < y0)
-            return;
-        int stride = x1 - x0 + 1;
-        int box_cells = stride * (y1 - y0 + 1);
-        samples_buf.resize(box_cells);
-        for (int i = 0; i < box_cells; i++)
-            samples_buf[i] = {0.f, 0.f, 1e20f};
-        float half = float(L * .379 / count);
-        float inv_half = 1.0f / half;
-        float inv_count = 1.0f / count;
-        float fcw = float(cw), fch = float(ch);
+        const float half = float(L * .379 / count);
+        const float inv_half = 1.0f / half;
+        const float inv_count = 1.0f / count;
+        const float inv_L = float(1.0 / L);
+        const float fcw = float(cw), fch = float(ch);
+
+        const __m256 v_zero = _mm256_setzero_ps();
+        const __m256 v_sign = _mm256_set1_ps(-0.0f);
+        const __m256 v_half = _mm256_set1_ps(half);
+        const __m256 v_inv_half = _mm256_set1_ps(inv_half);
+        const __m256 v_inv_count = _mm256_set1_ps(inv_count);
+        const __m256 v_inv_L = _mm256_set1_ps(inv_L);
+        const __m256 v_neg1 = _mm256_set1_ps(-1.0f);
+        const __m256 v_pos1 = _mm256_set1_ps(1.0f);
+        const __m256 v_pt5 = _mm256_set1_ps(0.5f);
+        const __m256 v_step = _mm256_setr_ps(0.f, fcw, 2.f * fcw, 3.f * fcw, 4.f * fcw, 5.f * fcw,
+                                             6.f * fcw, 7.f * fcw);
+        alignas(32) static constexpr int32_t kTailI32[8][8] = {
+            {0, 0, 0, 0, 0, 0, 0, 0},
+            {-1, 0, 0, 0, 0, 0, 0, 0},
+            {-1, -1, 0, 0, 0, 0, 0, 0},
+            {-1, -1, -1, 0, 0, 0, 0, 0},
+            {-1, -1, -1, -1, 0, 0, 0, 0},
+            {-1, -1, -1, -1, -1, 0, 0, 0},
+            {-1, -1, -1, -1, -1, -1, 0, 0},
+            {-1, -1, -1, -1, -1, -1, -1, 0},
+        };
+
+        float *su = sample_u.data();
+        float *sv = sample_v.data();
+        float *sd = sample_d2.data();
+
         for (int i = 1; i <= count; i++) {
             float dx = float(spine_dir[i].x), dy = float(spine_dir[i].y);
             float nx = -dy, ny = dx;
@@ -683,30 +896,225 @@ struct Pond {
             int top = std::max(y0, int((my - seg_r) / ch));
             int bot = std::min(y1, int((my + seg_r) / ch));
             float u_base = float(i) - .5f;
+
+            // The vector distance test already rejects cells outside the segment.
+            // Keep the same lanes for every row and avoid a square root per scanline.
+            const __m256 v_dx = _mm256_set1_ps(dx);
+            const __m256 v_nx = _mm256_set1_ps(nx);
+            const __m256 v_seg_r2 = _mm256_set1_ps(seg_r2);
+            const __m256 v_ubase = _mm256_set1_ps(u_base);
+
             for (int y = top; y <= bot; y++) {
                 float py = (y + .5f) * fch - my;
-                float px = (left + .5f) * fcw - mx;
-                Sample *srow = &samples_buf[(y - y0) * stride - x0];
-                for (int x = left; x <= right; x++, px += fcw) {
+                const __m256 v_py_dy = _mm256_set1_ps(py * dy);
+                const __m256 v_py_ny = _mm256_set1_ps(py * ny);
+                size_t row_off = size_t(y - y0) * size_t(row_stride);
+                float *urow = su + row_off;
+                float *vrow = sv + row_off;
+                float *drow = sd + row_off;
+
+                int rx = left - x0;
+                int r_end = right - x0;
+                float px0 = (left + .5f) * fcw - mx;
+                for (; rx <= r_end; rx += 8, px0 += 8.f * fcw) {
+                    __m256 v_px = _mm256_add_ps(_mm256_set1_ps(px0), v_step);
+                    __m256 v_along = _mm256_add_ps(_mm256_mul_ps(v_px, v_dx), v_py_dy);
+                    __m256 v_across = _mm256_add_ps(_mm256_mul_ps(v_px, v_nx), v_py_ny);
+                    __m256 v_abs_along = _mm256_andnot_ps(v_sign, v_along);
+                    __m256 v_beyond = _mm256_max_ps(v_zero, _mm256_sub_ps(v_abs_along, v_half));
+                    __m256 v_dist2 = _mm256_add_ps(_mm256_mul_ps(v_beyond, v_beyond),
+                                                   _mm256_mul_ps(v_across, v_across));
+                    __m256 v_old_d2 = _mm256_loadu_ps(drow + rx);
+                    __m256 v_cmp = _mm256_and_ps(_mm256_cmp_ps(v_dist2, v_old_d2, _CMP_LT_OQ),
+                                                 _mm256_cmp_ps(v_dist2, v_seg_r2, _CMP_LE_OQ));
+                    int rem = r_end - rx + 1;
+                    if (rem < 8)
+                        v_cmp = _mm256_and_ps(
+                            v_cmp, _mm256_castsi256_ps(_mm256_load_si256(
+                                       reinterpret_cast<const __m256i *>(kTailI32[rem]))));
+                    if (_mm256_movemask_ps(v_cmp) == 0)
+                        continue;
+                    __m256 v_ta = _mm256_min_ps(
+                        v_pos1, _mm256_max_ps(v_neg1, _mm256_mul_ps(v_along, v_inv_half)));
+                    __m256 v_new_u = _mm256_mul_ps(
+                        _mm256_add_ps(v_ubase, _mm256_mul_ps(v_ta, v_pt5)), v_inv_count);
+                    __m256 v_new_v = _mm256_mul_ps(v_across, v_inv_L);
+                    _mm256_storeu_ps(drow + rx, _mm256_blendv_ps(v_old_d2, v_dist2, v_cmp));
+                    _mm256_storeu_ps(urow + rx,
+                                     _mm256_blendv_ps(_mm256_loadu_ps(urow + rx), v_new_u, v_cmp));
+                    _mm256_storeu_ps(vrow + rx,
+                                     _mm256_blendv_ps(_mm256_loadu_ps(vrow + rx), v_new_v, v_cmp));
+                }
+            }
+        }
+
+        const __m256 v_huge = _mm256_set1_ps(1e19f);
+        const __m256d c_u = _mm256_setr_pd(17.0, 28.0, 36.0, 87.0);
+        const __m256d c_v = _mm256_setr_pd(15.0, -38.0, 59.0, 65.0);
+        const __m256d c_off = _mm256_setr_pd(0.0, pi * 0.5, 0.0, 0.0);
+        const __m256d c_inv2pi = _mm256_set1_pd(inv_two_pi);
+        const __m256d c_N = _mm256_set1_pd(double(TrigLUT::N));
+        const __m256d c_w = _mm256_setr_pd(1.0, 0.58, 0.38, 0.17);
+        const float *sin_tbl = kTrigLut.table;
+        const uint32_t water_rgb = pal[Water];
+
+        for (int y = y0; y <= y1; y++) {
+            size_t row_off = size_t(y - y0) * size_t(row_stride);
+            const float *urow = su + row_off;
+            const float *vrow = sv + row_off;
+            const float *drow = sd + row_off;
+            Cell *grow = &grid[y * cols + x0];
+            for (int rx = 0; rx < stride; rx += 8) {
+                unsigned mask = unsigned(
+                    _mm256_movemask_ps(_mm256_cmp_ps(_mm256_loadu_ps(drow + rx), v_huge, _CMP_LT_OQ)));
+                int rem = stride - rx;
+                if (rem < 8)
+                    mask &= (1u << rem) - 1u;
+                while (mask) {
+                    int cx = rx + __builtin_ctz(mask);
+                    mask &= mask - 1;
+                    float fu = urow[cx];
+                    if (fu <= 0.f || fu >= 1.f)
+                        continue;
+                    float fd2 = drow[cx];
+                    double u = fu, v = vrow[cx];
+                    double idx = u * 512.0;
+                    int ii = int(idx);
+                    double bhalf =
+                        body_half_lut[ii] + (body_half_lut[ii + 1] - body_half_lut[ii]) * (idx - ii);
+                    double Lb = L * bhalf;
+                    double limit = Lb * 1.035;
+                    if (fd2 > limit * limit)
+                        continue;
+                    double dd = std::sqrt(double(fd2)) / Lb;
+                    double fleck = hash(int(57 * u), int(74 * (v + .2)));
+                    double u2 = u * u;
+                    double u5 = u2 * u2 * u;
+                    double light = clamp(.94 - .43 * dd * dd + .07 * fleck - 1.1 * v - .24 * u5);
+
+                    // Evaluate all four pattern trig terms in parallel with exact double math.
+                    __m256d arg = _mm256_add_pd(
+                        _mm256_add_pd(_mm256_mul_pd(_mm256_set1_pd(u), c_u),
+                                      _mm256_mul_pd(_mm256_set1_pd(v), c_v)),
+                        c_off);
+                    __m256d p = _mm256_mul_pd(arg, c_inv2pi);
+                    p = _mm256_sub_pd(p, _mm256_floor_pd(p));
+                    __m256d vidx = _mm256_mul_pd(p, c_N);
+                    __m128i vi = _mm256_cvttpd_epi32(vidx);
+                    __m256d vf = _mm256_sub_pd(vidx, _mm256_cvtepi32_pd(vi));
+                    __m256d t0 = _mm256_cvtps_pd(_mm_i32gather_ps(sin_tbl, vi, 4));
+                    __m256d t1 = _mm256_cvtps_pd(_mm_i32gather_ps(sin_tbl + 1, vi, 4));
+                    __m256d terms = _mm256_mul_pd(
+                        _mm256_add_pd(t0, _mm256_mul_pd(_mm256_sub_pd(t1, t0), vf)), c_w);
+                    alignas(32) double s[4];
+                    _mm256_store_pd(s, terms);
+                    double pattern = ((s[0] + s[1]) + s[2]) + s[3];
+
+                    Ink role = Ivory;
+                    if (id == 0) {
+                        double ex = (u - .114) * 1.25, ey = v + .01;
+                        if (pattern > .18 || ex * ex + ey * ey < .0025)
+                            role = Scarlet;
+                    } else if (id == 1) {
+                        role = pattern < -.36 ? Honey : Gold;
+                    } else {
+                        role = pattern < -.92 ? Ivory : (pattern > .04 ? Scarlet : Copper);
+                    }
+                    double density = clamp(.89 - .48 * dd * dd - .29 * u + .39 * (fleck - .46));
+                    char mark = ":;+*ooOO%%#@#@"[int(13 * density)];
+                    if (dd > .93)
+                        mark = dd > .99 ? '+' : 'o';
+                    if (u > .22 && u < .68 && abs(v) < .012 && fleck > .32) {
+                        mark = stroke(spine_dir[std::max(1, int(u * count))]);
+                        light *= .87;
+                    }
+                    if (dd > .96 && role == Ivory)
+                        grow[cx] = {mix(water_rgb, pal[Silk], depth * .76), mark};
+                    else
+                        grow[cx] = {mix(water_rgb, pal[role], depth * light), mark};
+                }
+            }
+        }
+    }
+#endif
+
+    void fishBodyPortable(int id, double L, double depth, const Vec *spine, const Vec *spine_dir,
+                          int x0, int y0, int x1, int y1, int stride, int row_stride) {
+        constexpr int count = spine_count;
+        const double radius = .118 * L;
+        const auto &seg_max_half = lut().seg_max_half;
+        const auto &body_half_lut = lut().body_half;
+        const float half = float(L * .379 / count);
+        const float inv_half = 1.0f / half;
+        const float inv_count = 1.0f / count;
+        const float inv_L = float(1.0 / L);
+        const float fcw = float(cw), fch = float(ch);
+        const float inv_fcw = 1.0f / fcw;
+
+        float *su = sample_u.data();
+        float *sv = sample_v.data();
+        float *sd = sample_d2.data();
+
+        for (int i = 1; i <= count; i++) {
+            float dx = float(spine_dir[i].x), dy = float(spine_dir[i].y);
+            float nx = -dy, ny = dx;
+            float mx = float((spine[i].x + spine[i - 1].x) * .5);
+            float my = float((spine[i].y + spine[i - 1].y) * .5);
+            double seg_r = std::min(radius, L * seg_max_half[i] * 1.12 + half + std::max(cw, ch));
+            float seg_r_f = float(seg_r);
+            float seg_r2 = float(seg_r * seg_r);
+            int left = std::max(x0, int((mx - seg_r) / cw));
+            int right = std::min(x1, int((mx + seg_r) / cw));
+            int top = std::max(y0, int((my - seg_r) / ch));
+            int bot = std::min(y1, int((my + seg_r) / ch));
+            float u_base = float(i) - .5f;
+            float half_adx = half * std::abs(dx);
+            float half_ady = half * std::abs(dy);
+            for (int y = top; y <= bot; y++) {
+                float py = (y + .5f) * fch - my;
+                float py_rem = std::max(0.f, std::abs(py) - half_ady);
+                if (py_rem > seg_r_f)
+                    continue;
+                float span_x = half_adx + std::sqrt(std::max(0.f, seg_r2 - py_rem * py_rem)) + 1e-2f;
+                int rl = std::max(left, int(std::ceil((mx - span_x) * inv_fcw - .5f)));
+                int rr = std::min(right, int(std::floor((mx + span_x) * inv_fcw - .5f)));
+                if (rl > rr)
+                    continue;
+                float px = (rl + .5f) * fcw - mx;
+                size_t row_off = size_t(y - y0) * size_t(row_stride);
+                float *urow = su + row_off;
+                float *vrow = sv + row_off;
+                float *drow = sd + row_off;
+                for (int x = rl; x <= rr; x++, px += fcw) {
                     float along = px * dx + py * dy;
                     float across = px * nx + py * ny;
                     float beyond = std::max(0.f, std::abs(along) - half);
                     float dist2 = beyond * beyond + across * across;
-                    if (dist2 < srow[x].dist && dist2 <= seg_r2) {
+                    int rx = x - x0;
+                    if (dist2 < drow[rx] && dist2 <= seg_r2) {
                         float t_along = std::clamp(along * inv_half, -1.f, 1.f);
-                        srow[x] = {(u_base + t_along * .5f) * inv_count, across * inv_L, dist2};
+                        urow[rx] = (u_base + t_along * .5f) * inv_count;
+                        vrow[rx] = across * inv_L;
+                        drow[rx] = dist2;
                     }
                 }
             }
         }
+        const uint32_t water_rgb = pal[Water];
         for (int y = y0; y <= y1; y++) {
-            const Sample *srow = &samples_buf[(y - y0) * stride - x0];
-            Cell *grow = &grid[y * cols];
-            for (int x = x0; x <= x1; x++) {
-                auto [fu, fv, fd2] = srow[x];
+            size_t row_off = size_t(y - y0) * size_t(row_stride);
+            const float *urow = su + row_off;
+            const float *vrow = sv + row_off;
+            const float *drow = sd + row_off;
+            Cell *grow = &grid[y * cols + x0];
+            for (int rx = 0; rx < stride; rx++) {
+                float fd2 = drow[rx];
+                if (fd2 >= 1e19f)
+                    continue;
+                float fu = urow[rx];
                 if (fu <= 0.f || fu >= 1.f)
                     continue;
-                double u = fu, v = fv;
+                double u = fu, v = vrow[rx];
                 double idx = u * 512.0;
                 int ii = int(idx);
                 double bhalf = body_half_lut[ii] + (body_half_lut[ii + 1] - body_half_lut[ii]) * (idx - ii);
@@ -740,11 +1148,72 @@ struct Pond {
                     light *= .87;
                 }
                 if (dd > .96 && role == Ivory)
-                    grow[x] = ink(mark, Silk, depth * .76);
+                    grow[rx] = {mix(water_rgb, pal[Silk], depth * .76), mark};
                 else
-                    grow[x] = ink(mark, role, depth * light);
+                    grow[rx] = {mix(water_rgb, pal[role], depth * light), mark};
             }
         }
+    }
+
+    void fish(int id, double t) {
+        double L = sizes[id] * unit;
+        double beat = tailBeat(id, t);
+        double depth = .91 + .085 * fsin(t * .66 + id * 2.);
+        constexpr int count = spine_count;
+        Vec spine[count + 1];
+        Vec spine_dir[count + 1];
+        buildSpine(id, t, beat, L, spine, spine_dir);
+        double seg_len = L * .758 / count;
+        Ink fins = id == 1 ? Honey : Fin;
+        for (double side : {-1., 1.}) {
+            for (int k : {12, 25}) {
+                double fk = k == 12 ? 1 : .66;
+                Vec dir = spine_dir[k], n = dir.normal() * side;
+                Vec root = spine[k] + n * (L * .064 * fk);
+                double ang = .79 + .19 * fsin(beat + side * .6 + k * .4);
+                fin(root, dir * fcos(ang) + n * fsin(ang), L * .154 * fk, L * .048 * fk, -.24 * side,
+                    -.69 * side, fins, .71 * depth);
+            }
+        }
+        Vec last = spine_dir[count];
+        fin(spine[count] - last * (L * .012), last, L * .265, L * .098, .48 * fsin(beat - 5.6),
+            1.02 * fsin(beat - 7.4), fins, .93 * depth, true);
+
+        // A cell belongs to its closest spine segment. Interpolate in fish space,
+        // so the pattern swims with the body instead of crawling across the grid.
+        double radius = .118 * L;
+        const auto &seg_max_half = lut().seg_max_half;
+        int x0 = cols, y0 = rows, x1 = 0, y1 = 0;
+        for (int i = 0; i <= count; i++) {
+            double r_i = (i == 0 ? radius : std::min(radius, L * seg_max_half[i] * 1.12 + seg_len));
+            x0 = std::min(x0, int((spine[i].x - r_i) / cw));
+            x1 = std::max(x1, int((spine[i].x + r_i) / cw));
+            y0 = std::min(y0, int((spine[i].y - r_i) / ch));
+            y1 = std::max(y1, int((spine[i].y + r_i) / ch));
+        }
+        x0 = std::max(0, x0);
+        y0 = std::max(0, y0);
+        x1 = std::min(cols - 1, x1);
+        y1 = std::min(rows - 1, y1);
+        if (x1 < x0 || y1 < y0)
+            return;
+        int stride = x1 - x0 + 1;
+        int row_stride = stride + 8;
+        size_t box_cells = size_t(row_stride) * size_t(y1 - y0 + 1);
+        if (sample_d2.size() < box_cells) {
+            sample_u.resize(box_cells);
+            sample_v.resize(box_cells);
+            sample_d2.resize(box_cells);
+        }
+        std::fill_n(sample_d2.data(), box_cells, 1e20f);
+#if defined(__x86_64__)
+        if (useAvx2())
+            fishBodyAvx2(id, L, depth, spine, spine_dir, x0, y0, x1, y1, stride, row_stride);
+        else
+            fishBodyPortable(id, L, depth, spine, spine_dir, x0, y0, x1, y1, stride, row_stride);
+#else
+        fishBodyPortable(id, L, depth, spine, spine_dir, x0, y0, x1, y1, stride, row_stride);
+#endif
         for (int side : {-1, 1}) {
             Vec eye = spine[4] + spine_dir[4].normal() * (L * .059 * side);
             int x = int(eye.x / cw), y = int(eye.y / ch);
@@ -770,6 +1239,296 @@ struct Pond {
     }
 
 #ifndef KOI_TEXT_ONLY
+    // List what differs from the last frame shown, and remember this one.
+    void findDamage(std::vector<DamageRect> &damage) {
+        damage.clear();
+        if (shown.size() != grid.size() || shown_water != pal[Water]) {
+            damage.push_back({0, 0, w, h});
+        } else {
+            cover.mask.compare(shown.data(), grid.data(), cols, rows);
+            cover.cover([&](int x, int y, int across, int down) {
+                int left = x * cw, top = y * ch;
+                damage.push_back({left, top, std::min(w - left, across * cw), std::min(h - top, down * ch)});
+            });
+        }
+        shown = grid;
+        shown_water = pal[Water];
+    }
+
+    static int findChangedColsPortable(const Cell *grow, const Cell *prow, int cols, int *out) {
+        int n = 0;
+        for (int x = 0; x < cols; x++) {
+            if (grow[x] != prow[x])
+                out[n++] = x;
+        }
+        return n;
+    }
+
+    static int findNonEmptyColsPortable(const Cell *grow, int cols, int *out) {
+        int n = 0;
+        for (int x = 0; x < cols; x++) {
+            if (grow[x].ch)
+                out[n++] = x;
+        }
+        return n;
+    }
+
+#if defined(__x86_64__)
+    __attribute__((target("avx2,bmi,bmi2")))
+    static int findChangedColsAvx2(const Cell *grow, const Cell *prow, int cols, int *out) {
+        int n = 0;
+        int x = 0;
+        for (; x + 16 <= cols; x += 16) {
+            __m256i eq0 = _mm256_cmpeq_epi32(
+                _mm256_loadu_si256(reinterpret_cast<const __m256i *>(grow + x)),
+                _mm256_loadu_si256(reinterpret_cast<const __m256i *>(prow + x)));
+            __m256i eq1 = _mm256_cmpeq_epi32(
+                _mm256_loadu_si256(reinterpret_cast<const __m256i *>(grow + x + 8)),
+                _mm256_loadu_si256(reinterpret_cast<const __m256i *>(prow + x + 8)));
+            if (_mm256_movemask_epi8(_mm256_and_si256(eq0, eq1)) == -1)
+                continue;
+            unsigned m0 = (~unsigned(_mm256_movemask_ps(_mm256_castsi256_ps(eq0)))) & 0xffu;
+            unsigned m1 = (~unsigned(_mm256_movemask_ps(_mm256_castsi256_ps(eq1)))) & 0xffu;
+            unsigned mask = m0 | (m1 << 8);
+            while (mask) {
+                out[n++] = x + __builtin_ctz(mask);
+                mask &= mask - 1;
+            }
+        }
+        for (; x + 8 <= cols; x += 8) {
+            __m256i eq = _mm256_cmpeq_epi32(
+                _mm256_loadu_si256(reinterpret_cast<const __m256i *>(grow + x)),
+                _mm256_loadu_si256(reinterpret_cast<const __m256i *>(prow + x)));
+            unsigned mask = (~unsigned(_mm256_movemask_ps(_mm256_castsi256_ps(eq)))) & 0xffu;
+            while (mask) {
+                out[n++] = x + __builtin_ctz(mask);
+                mask &= mask - 1;
+            }
+        }
+        for (; x < cols; x++) {
+            if (grow[x] != prow[x])
+                out[n++] = x;
+        }
+        return n;
+    }
+
+    __attribute__((always_inline, target("avx2,bmi,bmi2")))
+    static inline void blit8Avx2(uint32_t *dst, const uint16_t *trow, __m256i v_base,
+                                 __m256i v_diff, __m256i mask8_lo, __m256i mask8_hi) {
+        __m256i tall = _mm256_broadcastsi128_si256(
+            _mm_loadu_si128(reinterpret_cast<const __m128i *>(trow)));
+        __m256i tlo = _mm256_shuffle_epi8(tall, mask8_lo);
+        __m256i thi = _mm256_shuffle_epi8(tall, mask8_hi);
+        __m256i plo = _mm256_srli_epi16(_mm256_add_epi16(v_base, _mm256_mullo_epi16(v_diff, tlo)), 8);
+        __m256i phi = _mm256_srli_epi16(_mm256_add_epi16(v_base, _mm256_mullo_epi16(v_diff, thi)), 8);
+        __m256i out = _mm256_packus_epi16(plo, phi);
+        _mm256_storeu_si256(reinterpret_cast<__m256i *>(dst), out);
+    }
+
+    __attribute__((target("avx2,bmi,bmi2")))
+    void blitRowCellsAvx2(uint32_t *buffer, int py0, int max_j, uint32_t water_rgb, bool full,
+                          const Cell *grow, const Cell *prow, const int *changed, int n) const {
+        const uint32_t wrgb = water_rgb & 0xffffffu;
+        const __m256i v_water = _mm256_set1_epi32(int(wrgb));
+        const __m128i v_water128 = _mm256_castsi256_si128(v_water);
+        const __m128i v_water_u16 = _mm_cvtepu8_epi16(_mm_cvtsi32_si128(int(wrgb)));
+        const __m256i v_base = _mm256_broadcastq_epi64(_mm_slli_epi16(v_water_u16, 8));
+        // Shuffle 8 uint16_t weights into two ymm regs so vpackuswb lands pixels in order.
+        const __m256i mask7_lo = _mm256_setr_epi8(
+            0, 1, 0, 1, 0, 1, 0, 1, 2, 3, 2, 3, 2, 3, 2, 3,
+            6, 7, 6, 7, 6, 7, 6, 7, 8, 9, 8, 9, 8, 9, 8, 9);
+        const __m256i mask7_hi = _mm256_setr_epi8(
+            4, 5, 4, 5, 4, 5, 4, 5, 6, 7, 6, 7, 6, 7, 6, 7,
+            10, 11, 10, 11, 10, 11, 10, 11, 12, 13, 12, 13, 12, 13, 12, 13);
+        const __m256i mask8_lo = _mm256_setr_epi8(
+            0, 1, 0, 1, 0, 1, 0, 1, 2, 3, 2, 3, 2, 3, 2, 3,
+            8, 9, 8, 9, 8, 9, 8, 9, 10, 11, 10, 11, 10, 11, 10, 11);
+        const __m256i mask8_hi = _mm256_setr_epi8(
+            4, 5, 4, 5, 4, 5, 4, 5, 6, 7, 6, 7, 6, 7, 6, 7,
+            12, 13, 12, 13, 12, 13, 12, 13, 14, 15, 14, 15, 14, 15, 14, 15);
+        const uint64_t valid_rows = max_j >= 64 ? ~uint64_t(0) : ((uint64_t(1) << max_j) - 1);
+        const uint16_t *gt_base = glyph_t.data();
+        const int tstride = glyph_t_stride;
+
+        for (int ci = 0; ci < n; ci++) {
+            int x = changed[ci];
+            Cell cell = grow[x];
+            Cell prev = prow[x];
+            int px = x * cw;
+            int end = std::min(cw, w - px);
+            uint64_t new_mask = cell.ch ? (glyph_row_mask[uint8_t(cell.ch)] & valid_rows) : 0;
+            uint64_t clear_mask = 0;
+            if (!full && prev.ch && prev.ch != cell.ch)
+                clear_mask = (glyph_row_mask[uint8_t(prev.ch)] & valid_rows) & ~new_mask;
+
+            while (clear_mask) {
+                int j = __builtin_ctzll(clear_mask);
+                clear_mask &= clear_mask - 1;
+                uint32_t *dst = buffer + (py0 + j) * w + px;
+                if (end == 7) {
+                    _mm_storeu_si128(reinterpret_cast<__m128i *>(dst), v_water128);
+                    _mm_storeu_si128(reinterpret_cast<__m128i *>(dst + 3), v_water128);
+                } else if (end >= 8) {
+                    for (int i = 0; i + 8 <= end; i += 8)
+                        _mm256_storeu_si256(reinterpret_cast<__m256i *>(dst + i), v_water);
+                    if (end & 7)
+                        _mm256_storeu_si256(reinterpret_cast<__m256i *>(dst + end - 8), v_water);
+                } else {
+                    for (int i = 0; i < end; i++)
+                        dst[i] = wrgb;
+                }
+            }
+
+            if (!new_mask)
+                continue;
+
+            // (water*256 + (fg - water)*t) stays in [0, 65280], so unsigned 16-bit mod 2^16 is exact.
+            __m128i fg_u16 = _mm_cvtepu8_epi16(_mm_cvtsi32_si128(int(cell.rgb)));
+            __m256i v_diff = _mm256_broadcastq_epi64(_mm_sub_epi16(fg_u16, v_water_u16));
+            size_t gi = size_t(uint8_t(cell.ch) - 33);
+            const uint16_t *gt = gt_base + gi * size_t(ch) * size_t(tstride);
+
+            if (end == 7) {
+                while (new_mask) {
+                    int j = __builtin_ctzll(new_mask);
+                    new_mask &= new_mask - 1;
+                    const uint16_t *trow = gt + size_t(j) * size_t(tstride);
+                    __m256i tall = _mm256_broadcastsi128_si256(
+                        _mm_loadu_si128(reinterpret_cast<const __m128i *>(trow)));
+                    __m256i tlo = _mm256_shuffle_epi8(tall, mask7_lo);
+                    __m256i thi = _mm256_shuffle_epi8(tall, mask7_hi);
+                    __m256i plo = _mm256_srli_epi16(_mm256_add_epi16(v_base, _mm256_mullo_epi16(v_diff, tlo)), 8);
+                    __m256i phi = _mm256_srli_epi16(_mm256_add_epi16(v_base, _mm256_mullo_epi16(v_diff, thi)), 8);
+                    __m256i out = _mm256_packus_epi16(plo, phi);
+                    uint32_t *dst = buffer + (py0 + j) * w + px;
+                    _mm_storeu_si128(reinterpret_cast<__m128i *>(dst), _mm256_castsi256_si128(out));
+                    _mm_storeu_si128(reinterpret_cast<__m128i *>(dst + 3), _mm256_extracti128_si256(out, 1));
+                }
+            } else if (end >= 8) {
+                bool sparse_ok = full || !prev.ch || prev.ch == cell.ch;
+                const uint8_t *gxmin = &glyph_xmin[gi * size_t(ch)];
+                const uint8_t *gxend = &glyph_xend[gi * size_t(ch)];
+                while (new_mask) {
+                    int j = __builtin_ctzll(new_mask);
+                    new_mask &= new_mask - 1;
+                    const uint16_t *trow = gt + size_t(j) * size_t(tstride);
+                    uint32_t *dst = buffer + (py0 + j) * w + px;
+                    if (sparse_ok && int(gxend[j]) - int(gxmin[j]) <= 8) {
+                        if (int(gxmin[j]) < end) {
+                            int start = std::min(int(gxmin[j]), end - 8);
+                            blit8Avx2(dst + start, trow + start, v_base, v_diff, mask8_lo, mask8_hi);
+                        }
+                    } else {
+                        for (int i = 0; i + 8 <= end; i += 8)
+                            blit8Avx2(dst + i, trow + i, v_base, v_diff, mask8_lo, mask8_hi);
+                        if (end & 7)
+                            blit8Avx2(dst + end - 8, trow + end - 8, v_base, v_diff, mask8_lo, mask8_hi);
+                    }
+                }
+            } else {
+                while (new_mask) {
+                    int j = __builtin_ctzll(new_mask);
+                    new_mask &= new_mask - 1;
+                    const uint16_t *trow = gt + size_t(j) * size_t(tstride);
+                    uint32_t *dst = buffer + (py0 + j) * w + px;
+                    for (int i = 0; i < end; i++)
+                        dst[i] = mix256(wrgb, cell.rgb, trow[i]);
+                }
+            }
+        }
+    }
+#endif
+
+    void blitRowCellsPortable(uint32_t *buffer, int py0, int max_j, uint32_t water_rgb, bool full,
+                              const Cell *grow, const Cell *prow, const int *changed, int n) const {
+        const uint16_t *gt_base = glyph_t.data();
+        const int tstride = glyph_t_stride;
+        if (ch <= 64) {
+            const uint64_t valid_rows = max_j >= 64 ? ~uint64_t(0) : ((uint64_t(1) << max_j) - 1);
+            for (int ci = 0; ci < n; ci++) {
+                int x = changed[ci];
+                Cell cell = grow[x];
+                Cell prev = prow[x];
+                int px = x * cw;
+                int end = std::min(cw, w - px);
+                uint64_t new_mask = cell.ch ? (glyph_row_mask[uint8_t(cell.ch)] & valid_rows) : 0;
+                bool has_other_prev = !full && prev.ch && prev.ch != cell.ch;
+                uint64_t clear_mask =
+                    has_other_prev ? ((glyph_row_mask[uint8_t(prev.ch)] & valid_rows) & ~new_mask) : 0;
+                const uint8_t *pxmin =
+                    has_other_prev ? &glyph_xmin[size_t(uint8_t(prev.ch) - 33) * size_t(ch)] : nullptr;
+                const uint8_t *pxend =
+                    has_other_prev ? &glyph_xend[size_t(uint8_t(prev.ch) - 33) * size_t(ch)] : nullptr;
+
+                while (clear_mask) {
+                    int j = __builtin_ctzll(clear_mask);
+                    clear_mask &= clear_mask - 1;
+                    int lo = pxmin[j];
+                    int hi = std::min(end, int(pxend[j]));
+                    if (lo < hi)
+                        std::fill_n(buffer + (py0 + j) * w + px + lo, hi - lo, water_rgb);
+                }
+
+                if (!new_mask)
+                    continue;
+
+                size_t gi = size_t(uint8_t(cell.ch) - 33);
+                const uint16_t *gt = gt_base + gi * size_t(ch) * size_t(tstride);
+                const uint8_t *gxmin = &glyph_xmin[gi * size_t(ch)];
+                const uint8_t *gxend = &glyph_xend[gi * size_t(ch)];
+                while (new_mask) {
+                    int j = __builtin_ctzll(new_mask);
+                    new_mask &= new_mask - 1;
+                    int lo = gxmin[j];
+                    int hi = std::min(end, int(gxend[j]));
+                    if (has_other_prev) {
+                        lo = std::min(lo, int(pxmin[j]));
+                        hi = std::min(end, std::max(hi, int(pxend[j])));
+                    }
+                    uint32_t *dst = buffer + (py0 + j) * w + px;
+                    const uint16_t *trow = gt + size_t(j) * size_t(tstride);
+                    for (int i = lo; i < hi; i++)
+                        dst[i] = mix256(water_rgb, cell.rgb, trow[i]);
+                }
+            }
+            return;
+        }
+        for (int ci = 0; ci < n; ci++) {
+            int x = changed[ci];
+            Cell cell = grow[x];
+            Cell prev = prow[x];
+            int px = x * cw;
+            int end = std::min(cw, w - px);
+            if (!cell.ch) {
+                int j0 = 0, j1 = max_j;
+                if (!full && prev.ch) {
+                    j0 = std::min<int>(glyph_ymin[uint8_t(prev.ch)], max_j);
+                    j1 = std::min<int>(glyph_ymax[uint8_t(prev.ch)] + 1, max_j);
+                }
+                for (int j = j0; j < j1; j++)
+                    std::fill_n(buffer + (py0 + j) * w + px, end, water_rgb);
+            } else {
+                int y0 = std::min<int>(glyph_ymin[uint8_t(cell.ch)], max_j);
+                int y1 = std::min<int>(glyph_ymax[uint8_t(cell.ch)] + 1, max_j);
+                int clear_top = (!full && prev.ch) ? std::min<int>(glyph_ymin[uint8_t(prev.ch)], max_j) : y0;
+                int clear_bot = (!full && prev.ch) ? std::min<int>(glyph_ymax[uint8_t(prev.ch)] + 1, max_j) : y1;
+                for (int j = clear_top; j < y0; j++)
+                    std::fill_n(buffer + (py0 + j) * w + px, end, water_rgb);
+                size_t gi = size_t(uint8_t(cell.ch) - 33);
+                const uint16_t *gt = gt_base + gi * size_t(ch) * size_t(tstride);
+                for (int j = y0; j < y1; j++) {
+                    uint32_t *dst = buffer + (py0 + j) * w + px;
+                    const uint16_t *trow = gt + size_t(j) * size_t(tstride);
+                    for (int i = 0; i < end; i++)
+                        dst[i] = mix256(water_rgb, cell.rgb, trow[i]);
+                }
+                for (int j = y1; j < clear_bot; j++)
+                    std::fill_n(buffer + (py0 + j) * w + px, end, water_rgb);
+            }
+        }
+    }
+
+    // Bring one buffer up to date. It may be several frames old, or new.
     void drawDamageWithState(double t, const uint32_t *colors, uint32_t *buffer,
                              std::vector<Cell> &prev_grid, uint32_t &prev_water,
                              std::vector<DamageRect> *damage, bool force_full = false) {
@@ -782,117 +1541,41 @@ struct Pond {
         uint32_t water_rgb = pal[Water];
         bool full = force_full || (prev_water != water_rgb);
         if (damage)
-            damage->clear();
-        if (full && damage)
-            damage->push_back({0, 0, w, h});
+            findDamage(*damage);
+        if (full)
+            std::fill_n(buffer, size_t(w) * size_t(h), water_rgb);
+        if (int(diff_cols.size()) < cols)
+            diff_cols.resize(size_t(cols));
+        const bool avx2 = useAvx2() && ch <= 64;
 
         // Repaint only changed glyphs, including the space left behind a tail.
         for (int y = 0; y < rows; y++) {
             int row_off = y * cols;
             int py0 = y * ch;
             int max_j = std::min(ch, h - py0);
-            int span_x0 = -1, span_x1 = -1;
             const Cell *grow = &grid[row_off];
             const Cell *prow = &prev_grid[row_off];
-            for (int x = 0; x < cols; x++) {
-                Cell cell = grow[x];
-                Cell prev = prow[x];
-                if (!full && cell == prev)
-                    continue;
-                if (!full && damage) {
-                    if (span_x0 < 0) {
-                        span_x0 = x;
-                        span_x1 = x;
-                    } else if (x - span_x1 <= 6) {
-                        span_x1 = x;
-                    } else {
-                        int px0 = span_x0 * cw;
-                        int px1 = std::min(w, (span_x1 + 1) * cw);
-                        damage->push_back({px0, py0, px1 - px0, max_j});
-                        span_x0 = span_x1 = x;
-                    }
-                }
-                int px = x * cw;
-                int end = std::min(cw, w - px);
-                if (!cell.ch) {
-                    int j0 = 0, j1 = max_j;
-                    if (!full && prev.ch) {
-                        j0 = std::min<int>(glyph_ymin[uint8_t(prev.ch)], max_j);
-                        j1 = std::min<int>(glyph_ymax[uint8_t(prev.ch)] + 1, max_j);
-                    }
-                    for (int j = j0; j < j1; j++)
-                        std::fill_n(buffer + (py0 + j) * w + px, end, water_rgb);
-                } else {
-                    int y0 = std::min<int>(glyph_ymin[uint8_t(cell.ch)], max_j);
-                    int y1 = std::min<int>(glyph_ymax[uint8_t(cell.ch)] + 1, max_j);
-                    int clear_top = full ? 0 : (prev.ch ? std::min<int>(glyph_ymin[uint8_t(prev.ch)], max_j) : y0);
-                    int clear_bot = full ? max_j : (prev.ch ? std::min<int>(glyph_ymax[uint8_t(prev.ch)] + 1, max_j) : y1);
-                    for (int j = clear_top; j < y0; j++)
-                        std::fill_n(buffer + (py0 + j) * w + px, end, water_rgb);
-                    for (int j = y0; j < y1; j++) {
-                        uint32_t *dst = buffer + (py0 + j) * w + px;
-                        const uint8_t *mrow = glyphRow(cell.ch, j);
-                        for (int i = 0; i < end; i++) {
-                            uint32_t a = mrow[i];
-                            dst[i] = mix256(water_rgb, cell.rgb, a + (a >> 7));
-                        }
-                    }
-                    for (int j = y1; j < clear_bot; j++)
-                        std::fill_n(buffer + (py0 + j) * w + px, end, water_rgb);
-                }
+            int n;
+            if (full) {
+                n = findNonEmptyColsPortable(grow, cols, diff_cols.data());
+            } else {
+#if defined(__x86_64__)
+                n = avx2 ? findChangedColsAvx2(grow, prow, cols, diff_cols.data())
+                         : findChangedColsPortable(grow, prow, cols, diff_cols.data());
+#else
+                n = findChangedColsPortable(grow, prow, cols, diff_cols.data());
+#endif
             }
-            if (!full && damage && span_x0 >= 0) {
-                int px0 = span_x0 * cw;
-                int px1 = std::min(w, (span_x1 + 1) * cw);
-                damage->push_back({px0, py0, px1 - px0, max_j});
-            }
-        }
-        // Coalesce adjacent/nearby damage rects only when bounding-box waste stays small.
-        if (!full && damage && damage->size() > 1) {
-            auto can_merge = [&](const DamageRect &a, const DamageRect &b, int pad_x, int pad_y,
-                                 DamageRect &u) {
-                if (a.x > b.x + b.w + pad_x || b.x > a.x + a.w + pad_x ||
-                    a.y > b.y + b.h + pad_y || b.y > a.y + a.h + pad_y)
-                    return false;
-                int nx0 = std::min(a.x, b.x), ny0 = std::min(a.y, b.y);
-                int nx1 = std::max(a.x + a.w, b.x + b.w), ny1 = std::max(a.y + a.h, b.y + b.h);
-                int uw = nx1 - nx0, uh = ny1 - ny0;
-                int64_t ua = int64_t(uw) * uh;
-                int64_t sum = int64_t(a.w) * a.h + int64_t(b.w) * b.h;
-                if (ua > sum + std::max<int64_t>(sum / 2, 4096))
-                    return false;
-                u = {nx0, ny0, uw, uh};
-                return true;
-            };
-            std::vector<DamageRect> merged;
-            merged.reserve(32);
-            for (const auto &r : *damage) {
-                bool combined = false;
-                for (auto it = merged.rbegin(); it != merged.rend(); ++it) {
-                    if (it->y + it->h + ch < r.y)
-                        break;
-                    DamageRect u;
-                    if (can_merge(*it, r, cw * 4, ch, u)) {
-                        *it = u;
-                        combined = true;
-                        break;
-                    }
-                }
-                if (!combined)
-                    merged.push_back(r);
-            }
-            for (size_t i = 0; i < merged.size(); i++) {
-                for (size_t j = i + 1; j < merged.size();) {
-                    DamageRect u;
-                    if (can_merge(merged[i], merged[j], cw * 2, ch, u)) {
-                        merged[i] = u;
-                        merged.erase(merged.begin() + ptrdiff_t(j));
-                    } else {
-                        j++;
-                    }
-                }
-            }
-            damage->swap(merged);
+            if (!n)
+                continue;
+#if defined(__x86_64__)
+            if (avx2)
+                blitRowCellsAvx2(buffer, py0, max_j, water_rgb, full, grow, prow, diff_cols.data(), n);
+            else
+                blitRowCellsPortable(buffer, py0, max_j, water_rgb, full, grow, prow, diff_cols.data(), n);
+#else
+            blitRowCellsPortable(buffer, py0, max_j, water_rgb, full, grow, prow, diff_cols.data(), n);
+#endif
         }
         prev_grid.swap(grid);
         prev_water = water_rgb;

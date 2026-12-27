@@ -1,0 +1,3 @@
+# Fontconfig, FreeType and HarfBuzz retain process-global font caches after
+# Pond::prepareGlyphs() dlcloses libcairo.so.2 for non-7x12 cell sizes.
+leak:prepareGlyphs

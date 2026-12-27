@@ -196,6 +196,8 @@ const wl_registry_listener kRegistryListener = {
                 wl_registry_bind(reg, name, &wl_compositor_interface, std::min(ver, 4u)));
         } else if (std::strcmp(iface, wl_shm_interface.name) == 0) {
             app->shm = static_cast<wl_shm *>(wl_registry_bind(reg, name, &wl_shm_interface, 1));
+        } else if (std::strcmp(iface, zwp_linux_dmabuf_v1_interface.name) == 0) {
+            app->bind_dmabuf(name, ver);
         } else if (std::strcmp(iface, zwlr_layer_shell_v1_interface.name) == 0) {
             app->layer_shell = static_cast<zwlr_layer_shell_v1 *>(
                 wl_registry_bind(reg, name, &zwlr_layer_shell_v1_interface, std::min(ver, 4u)));

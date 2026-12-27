@@ -26,6 +26,7 @@ typedef int32_t VkResult;
 #define VK_SUCCESS 0
 #define VK_NOT_READY 1
 #define VK_TIMEOUT 2
+#define VK_ERROR_DEVICE_LOST -4
 #define VK_SUBOPTIMAL_KHR 1000001003
 #define VK_ERROR_OUT_OF_DATE_KHR -1000001004
 
@@ -59,6 +60,12 @@ typedef uint64_t VkFence;
 
 typedef int32_t VkStructureType;
 enum {
+    VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2_KHR = 1000059000,
+    VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SURFACE_INFO_2_KHR = 1000119000,
+    VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_2_KHR = 1000119001,
+    VK_STRUCTURE_TYPE_SURFACE_PRESENT_MODE_KHR = 1000274000,
+    VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_KHR = 1000275000,
+    VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_MODES_CREATE_INFO_KHR = 1000275002,
     VK_STRUCTURE_TYPE_APPLICATION_INFO = 0,
     VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO = 1,
     VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO = 2,
@@ -122,6 +129,9 @@ enum {
     VK_PRESENT_MODE_MAILBOX_KHR = 1,
     VK_PRESENT_MODE_FIFO_KHR = 2,
     VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR = 1,
+    VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR = 2,
+    VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR = 4,
+    VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR = 8,
     VK_SHARING_MODE_EXCLUSIVE = 0,
 };
 
@@ -157,16 +167,19 @@ enum {
     VK_COMMAND_BUFFER_LEVEL_PRIMARY = 0,
     VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT = 1,
     VK_FENCE_CREATE_SIGNALED_BIT = 1,
+    VK_ATTACHMENT_LOAD_OP_CLEAR = 1,
     VK_ATTACHMENT_LOAD_OP_DONT_CARE = 2,
     VK_ATTACHMENT_STORE_OP_STORE = 0,
     VK_ATTACHMENT_STORE_OP_DONT_CARE = 1,
     VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST = 3,
+    VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP = 4,
     VK_POLYGON_MODE_FILL = 0,
     VK_CULL_MODE_NONE = 0,
     VK_FRONT_FACE_COUNTER_CLOCKWISE = 0,
     VK_DYNAMIC_STATE_VIEWPORT = 0,
     VK_DYNAMIC_STATE_SCISSOR = 1,
     VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT = 1,
+    VK_PIPELINE_STAGE_VERTEX_SHADER_BIT = 8,
     VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT = 0x80,
     VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT = 0x400,
     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT = 0x800,
@@ -786,8 +799,37 @@ typedef struct {
     VkResult *pResults;
 } VkPresentInfoKHR;
 
+// Optional mode-specific swapchain limits. The entry points are instance extensions.
+typedef struct { char extensionName[256]; uint32_t specVersion; } VkExtensionProperties;
+typedef struct { VkStructureType sType; void *pNext; VkBool32 features[55]; } VkPhysicalDeviceFeatures2KHR;
+typedef struct {
+    VkStructureType sType;
+    void *pNext;
+    VkBool32 swapchainMaintenance1;
+} VkPhysicalDeviceSwapchainMaintenance1FeaturesKHR;
+typedef struct { VkStructureType sType; const void *pNext; int32_t presentMode; } VkSurfacePresentModeKHR;
+typedef struct { VkStructureType sType; const void *pNext; VkSurfaceKHR surface; } VkPhysicalDeviceSurfaceInfo2KHR;
+typedef struct {
+    VkStructureType sType;
+    void *pNext;
+    VkSurfaceCapabilitiesKHR surfaceCapabilities;
+} VkSurfaceCapabilities2KHR;
+typedef struct {
+    VkStructureType sType;
+    const void *pNext;
+    uint32_t presentModeCount;
+    const int32_t *pPresentModes;
+} VkSwapchainPresentModesCreateInfoKHR;
+using GetFeatures2 = void (*)(VkPhysicalDevice, VkPhysicalDeviceFeatures2KHR *);
+using GetSurfaceCaps2 = VkResult (*)(VkPhysicalDevice, const VkPhysicalDeviceSurfaceInfo2KHR *,
+                                     VkSurfaceCapabilities2KHR *);
+using VkVoidFunction = void (*)();
+
 // Core + WSI functions loaded lazily via dlopen("libvulkan.so.1") only if KOI_RENDERER=vulkan.
 #define KOI_VK_FUNCS(X) \
+    X(VkVoidFunction, vkGetInstanceProcAddr, (VkInstance, const char *)) \
+    X(VkResult, vkEnumerateInstanceExtensionProperties, (const char *, uint32_t *, VkExtensionProperties *)) \
+    X(VkResult, vkEnumerateDeviceExtensionProperties, (VkPhysicalDevice, const char *, uint32_t *, VkExtensionProperties *)) \
     X(VkResult, vkCreateInstance, (const VkInstanceCreateInfo *, const void *, VkInstance *)) \
     X(void, vkDestroyInstance, (VkInstance, const void *)) \
     X(VkResult, vkEnumeratePhysicalDevices, (VkInstance, uint32_t *, VkPhysicalDevice *)) \
@@ -845,6 +887,7 @@ typedef struct {
     X(VkResult, vkCreateCommandPool, (VkDevice, const VkCommandPoolCreateInfo *, const void *, VkCommandPool *)) \
     X(void, vkDestroyCommandPool, (VkDevice, VkCommandPool, const void *)) \
     X(VkResult, vkAllocateCommandBuffers, (VkDevice, const VkCommandBufferAllocateInfo *, VkCommandBuffer *)) \
+    X(void, vkFreeCommandBuffers, (VkDevice, VkCommandPool, uint32_t, const VkCommandBuffer *)) \
     X(VkResult, vkResetCommandBuffer, (VkCommandBuffer, VkFlags)) \
     X(VkResult, vkBeginCommandBuffer, (VkCommandBuffer, const VkCommandBufferBeginInfo *)) \
     X(VkResult, vkEndCommandBuffer, (VkCommandBuffer)) \

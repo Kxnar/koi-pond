@@ -9,6 +9,9 @@ XDG_OUTPUT_XML := $(WL_PROTO_DIR)/unstable/xdg-output/xdg-output-unstable-v1.xml
 CURSOR_XML := $(WL_PROTO_DIR)/staging/cursor-shape/cursor-shape-v1.xml
 TABLET_XML := $(firstword $(wildcard $(WL_PROTO_DIR)/stable/tablet/tablet-v2.xml \
                                      $(WL_PROTO_DIR)/unstable/tablet/tablet-unstable-v2.xml))
+# The protocol became stable without changing.
+DMABUF_XML := $(firstword $(wildcard $(WL_PROTO_DIR)/stable/linux-dmabuf/linux-dmabuf-v1.xml \
+                                     $(WL_PROTO_DIR)/unstable/linux-dmabuf/linux-dmabuf-unstable-v1.xml))
 LAYER_SHELL_XML := protocols/wlr-layer-shell-unstable-v1.xml
 LOCK_NOTIFY_XML := protocols/hyprland-lock-notify-v1.xml
 
@@ -16,11 +19,13 @@ PROTO_HDRS := build/cursor-shape-v1-client-protocol.h \
               build/xdg-shell-client-protocol.h \
               build/xdg-output-unstable-v1-client-protocol.h \
               build/wlr-layer-shell-unstable-v1-client-protocol.h \
+              build/linux-dmabuf-v1-client-protocol.h \
               build/hyprland-lock-notify-v1-client-protocol.h
 PROTO_SRCS := build/cursor-shape-v1-protocol.c build/tablet-v2-protocol.c \
               build/xdg-shell-protocol.c \
               build/xdg-output-unstable-v1-protocol.c \
               build/wlr-layer-shell-unstable-v1-protocol.c \
+              build/linux-dmabuf-v1-protocol.c \
               build/hyprland-lock-notify-v1-protocol.c
 PROTO_OBJS := $(PROTO_SRCS:.c=.o)
 
@@ -48,6 +53,11 @@ build/xdg-shell-protocol.c: $(XDG_SHELL_XML) | build
 build/xdg-output-unstable-v1-client-protocol.h: $(XDG_OUTPUT_XML) | build
 	wayland-scanner client-header $< $@
 build/xdg-output-unstable-v1-protocol.c: $(XDG_OUTPUT_XML) | build
+	wayland-scanner private-code $< $@
+
+build/linux-dmabuf-v1-client-protocol.h: $(DMABUF_XML) | build
+	wayland-scanner client-header $< $@
+build/linux-dmabuf-v1-protocol.c: $(DMABUF_XML) | build
 	wayland-scanner private-code $< $@
 
 build/wlr-layer-shell-unstable-v1-client-protocol.h: $(LAYER_SHELL_XML) | build
@@ -82,7 +92,7 @@ build/pond.o build/render.o: CXXFLAGS += -O3
 
 # Share configuration and power detection between the daemon and the Python bindings.
 COMMON := build/config.o build/power.o
-DESKTOP := build/wallpaper.o build/render.o build/wayland.o build/hyprland.o build/lock_bridge.o
+DESKTOP := build/wallpaper.o build/render.o build/wayland.o build/hyprland.o build/lock_bridge.o build/dmabuf.o
 $(DESKTOP): $(PROTO_HDRS) $(SPV_HDRS)
 $(DESKTOP): CPPFLAGS += $(shell pkg-config --cflags wayland-client 2>/dev/null)
 
@@ -107,18 +117,96 @@ clean:
 
 .PHONY: all clean
 
+build/test-fuzz_replay: tests/fuzz_replay.cpp build/config.o | build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -MF $@.d $< build/config.o -o $@ -ldl
+
+build/test-vulkan: tests/vulkan.cpp $(SPV_HDRS) | build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -MF $@.d $< -o $@ -ldl
 build/test-%: tests/%.cpp | build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -MF $@.d $< -o $@ -ldl
 
 -include $(wildcard build/*.d)
 
-.PHONY: test
-test: build/test-effects build/test-music build/test-weather libpond.so
+.PHONY: test test-vulkan sanitize fuzz
+test: build/test-effects build/test-music build/test-weather build/test-damage build/test-golden build/test-fuzz_replay libpond.so
 	./build/test-effects
 	./build/test-music
 	./build/test-weather
+	./build/test-damage
+	./build/test-golden
+	./build/test-fuzz_replay
 	PYTHONPATH=python python3 -B tests/config.py
 	XDG_CONFIG_HOME="$(CURDIR)/build/test-config" python3 tests/terminal.py ./python/terminal.py
+
+test-vulkan: build/test-vulkan
+	./build/test-vulkan --allow-skip
+
+SAN_CXXFLAGS := -std=c++17 -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra
+SAN_STRICT := $(SAN_CXXFLAGS) -fsanitize=float-divide-by-zero -D_GLIBCXX_ASSERTIONS
+SAN_TESTS := build/san-effects build/san-music build/san-weather build/san-damage build/san-golden build/san-fuzz_replay
+
+build/san-config.o: src/config.cpp | build
+	$(CXX) $(CPPFLAGS) $(SAN_STRICT) -c $< -o $@
+
+build/san-fuzz_replay: tests/fuzz_replay.cpp build/san-config.o | build
+	$(CXX) $(CPPFLAGS) $(SAN_STRICT) $< build/san-config.o -o $@ -ldl
+
+build/san-%: tests/%.cpp | build
+	$(CXX) $(CPPFLAGS) $(SAN_STRICT) $< -o $@ -ldl
+
+# Fontconfig can recurse past ASan's default 30 allocation frames. Keep the
+# prepareGlyphs caller in the trace even after Cairo has been unloaded.
+FONT_SAN_ENV = ASAN_OPTIONS="$(ASAN_OPTIONS):malloc_context_size=96" \
+               LSAN_OPTIONS="$(LSAN_OPTIONS):suppressions=$(CURDIR)/tests/lsan.supp"
+
+sanitize: $(SAN_TESTS)
+	./build/san-effects
+	./build/san-music
+	./build/san-weather
+	$(FONT_SAN_ENV) ./build/san-damage
+	$(FONT_SAN_ENV) ./build/san-golden
+	./build/san-fuzz_replay
+
+CLANGXX ?= clang++
+FUZZ_TIME ?= 20
+FUZZ_FLAGS := -std=c++17 -O1 -g -fno-omit-frame-pointer -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all -Wall -Wextra
+
+build/fuzz-config.o: src/config.cpp | build
+	$(CLANGXX) $(CPPFLAGS) $(FUZZ_FLAGS) -c $< -o $@
+
+build/fuzz-config: tests/fuzz_config.cpp build/fuzz-config.o | build
+	$(CLANGXX) $(CPPFLAGS) $(FUZZ_FLAGS) $< build/fuzz-config.o -o $@
+
+build/fuzz-json: tests/fuzz_json.cpp | build
+	$(CLANGXX) $(CPPFLAGS) $(FUZZ_FLAGS) $< -o $@
+
+build/fuzz-weather_reply: tests/fuzz_weather_reply.cpp | build
+	$(CLANGXX) $(CPPFLAGS) $(FUZZ_FLAGS) $< -o $@
+
+# Default libFuzzer -max_len (4096) missed the 40,000-bracket JSON stack overflow.
+fuzz: build/fuzz-config build/fuzz-json build/fuzz-weather_reply
+	rm -rf build/fuzz-work
+	mkdir -p build/fuzz-work/config build/fuzz-work/json build/fuzz-work/weather_reply
+	cp tests/corpus/config/* build/fuzz-work/config/
+	cp tests/corpus/json/* build/fuzz-work/json/
+	cp tests/corpus/weather_reply/* build/fuzz-work/weather_reply/
+	./build/fuzz-config build/fuzz-work/config -max_total_time=$(FUZZ_TIME) -max_len=65536
+	./build/fuzz-json build/fuzz-work/json -max_total_time=$(FUZZ_TIME) -max_len=65536
+	./build/fuzz-weather_reply build/fuzz-work/weather_reply -max_total_time=$(FUZZ_TIME) -max_len=65536
+
+# These need a GPU, and are safe to run in a live session: nothing appears in it.
+.PHONY: test-gpu
+build/test-clock.so: tests/clock.c | build
+	$(CC) -O2 -Wall -Wextra -shared -fPIC $< -o $@ -ldl
+test-gpu: build/test-clock.so koi-wallpaper
+	tests/buffers.sh
+
+# Compare the working tree with an older commit. GUI can name a wrapper for the live part.
+BASE ?= 581a892
+.PHONY: bench
+bench:
+	python3 bench/frames.py $(BASE)
+	$(GUI) python3 bench/live.py --base $(BASE)
 
 install-cli: libpond.so
 	python3 install --cli
