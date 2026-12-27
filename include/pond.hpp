@@ -165,8 +165,10 @@ struct Pond {
         } else {
             glyph_buf.assign(94u * size_t(cw) * size_t(ch), 0);
             bool rendered = false;
-            // Lazily dlopen Cairo only for non-1080p cell sizes, then unload it.
-            if (void *lib = dlopen("libcairo.so.2", RTLD_LAZY | RTLD_LOCAL)) {
+            // Unloading Cairo strands its font caches on every resize. Keep
+            // one handle for the process, loaded only for non-atlas sizes.
+            static void *const lib = dlopen("libcairo.so.2", RTLD_LAZY | RTLD_LOCAL);
+            if (lib) {
                 struct Extents {
                     double x_bearing, y_bearing, width, height, x_advance, y_advance;
                 };
@@ -232,7 +234,6 @@ struct Pond {
                     surf_destroy(s);
                     rendered = true;
                 }
-                dlclose(lib);
             }
             if (!rendered) {
                 // Bilinear resample from baked 7x12 atlas if Cairo isn't installed.
