@@ -1,0 +1,67 @@
+:root {
+  background: #19191b;
+  color: #e5ded5;
+  color-scheme: dark;
+  font: 14px ui-monospace, monospace;
+}
+body { margin: 0; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; }
+#aim { position: fixed; transform: translate(-50%, -50%); color: #efb449; font-size: 20px; pointer-events: none; }
+#status { position: fixed; inset: 45% 0 auto; text-align: center; pointer-events: none; }
+footer {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: max(12px, env(safe-area-inset-bottom));
+  display: flex;
+  align-items: center;
+  padding: 0 4px 0 16px;
+  background: rgb(15 15 18 / 80%);
+  border-radius: 12px;
+  white-space: nowrap;
+}
+h1 { font: inherit; font-weight: bold; margin: 0 8px 0 0; }
+button, a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 44px;
+  min-width: 44px;
+  padding: 0 10px;
+  border: none;
+  background: none;
+  color: #b9b4ad;
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+button:hover, a:hover, [aria-expanded=true] { color: #efb449; }
+:focus-visible { outline: 2px solid #efb449; outline-offset: -3px; }
+svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.5; fill: none; }
+#toggle svg:first-child { stroke-width: 3; }
+#toggle svg:last-child { fill: currentColor; }
+#toggle[aria-label=Pause] svg:last-child, #toggle[aria-label=Play] svg:first-child { display: none; }
+#panel {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  padding: 14px 18px;
+  width: 248px;
+  max-height: calc(100dvh - 108px - env(safe-area-inset-bottom));
+  overflow: auto;
+  background: #151518;
+  border: 1px solid #38383b;
+  border-radius: 12px;
+  white-space: normal;
+}
+label { display: flex; align-items: center; justify-content: space-between; min-height: 46px; }
+select, input { font: inherit; cursor: pointer; accent-color: #efb449; }
+select { width: 122px; padding: 8px; border: 1px solid #454549; border-radius: 6px; background: #242428; }
+input { width: 18px; height: 18px; }
+#guide { margin: 8px 0 4px; color: #b9b4ad; line-height: 1.5; font-size: 13px; }
+@media (max-width: 400px) {
+  footer { font-size: 13px; padding-left: 12px; }
+  button, a { padding: 0 6px; }
+  h1 { margin-right: 4px; }
+}

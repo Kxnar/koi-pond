@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+web/build
+"${CXX:-c++}" -std=c++17 -O3 -fno-math-errno -fno-trapping-math -fno-exceptions -fno-rtti \
+    -Iinclude -Ibuild web/native.cpp -o build/native-pond -ldl
+node web/compare.cjs
