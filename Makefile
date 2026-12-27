@@ -151,11 +151,6 @@ build/san-config.o: src/config.cpp | build
 build/san-fuzz_replay: tests/fuzz_replay.cpp build/san-config.o | build
 	$(CXX) $(CPPFLAGS) $(SAN_STRICT) $< build/san-config.o -o $@ -ldl
 
-# Golden compiles the frozen 581a892 reference beside live code, so keep libstdc++
-# assertions off for that binary while still running full ASan and UBSan.
-build/san-golden: tests/golden.cpp | build
-	$(CXX) $(CPPFLAGS) $(SAN_CXXFLAGS) $< -o $@ -ldl
-
 build/san-%: tests/%.cpp | build
 	$(CXX) $(CPPFLAGS) $(SAN_STRICT) $< -o $@ -ldl
 
