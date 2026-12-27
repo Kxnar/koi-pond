@@ -61,6 +61,8 @@ def frames(full):
 LIVE = (('client CPU %', 'Client CPU, % of a core', 2), ('compositor CPU %', 'Compositor CPU, % of a core', 2),
         ('client CPU us/frame', 'Client CPU, µs per frame', 0),
         ('compositor CPU us/frame', 'Compositor CPU, µs per frame', 0),
+        ('client user Minstr/frame', 'Client user instructions, M/frame', 3),
+        ('compositor user Minstr/frame', 'Compositor user instructions, M/frame', 3),
         ('client user Minstr/s', 'Client user instructions, M/s', 1),
         ('compositor user Minstr/s', 'Compositor user instructions, M/s', 1),
         ('client GPU us/frame', 'Client GPU, µs per frame', 0),

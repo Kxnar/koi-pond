@@ -12,7 +12,7 @@ from common import log
 from live import Sway, Wallpaper, prepare
 
 REAL = '/sys/class/power_supply'
-VARIANTS = ('shm=work,KOI_RENDERER=cpu', 'vulkan=work,KOI_RENDERER=vulkan')
+VARIANTS = ('shm=work,KOI_RENDERER=cpu,KOI_BUFFERS=shm', 'vulkan=work,KOI_RENDERER=vulkan')
 
 
 def battery(folder):

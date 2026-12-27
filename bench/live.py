@@ -23,7 +23,8 @@ import common
 from common import BENCH, CACHE, Build, log
 
 # Early versions used Vulkan unless told "cpu". Later ones only do for "vulkan".
-VARIANTS = ('shm-base=base,KOI_RENDERER=cpu', 'shm=work,KOI_RENDERER=cpu',
+VARIANTS = ('shm-base=base,KOI_RENDERER=cpu,KOI_BUFFERS=shm', 'shm=work,KOI_RENDERER=cpu,KOI_BUFFERS=shm',
+            'cpu=work,KOI_RENDERER=cpu',
             'vulkan-base=base,KOI_RENDERER=vulkan', 'vulkan=work,KOI_RENDERER=vulkan')
 
 RECORD = struct.Struct('<qQQQII')
@@ -199,6 +200,7 @@ def usage(before, after):
     delta = {k: after[k] - before[k] for k in before if before[k] is not None}
     return {'cpu_percent': 100 * delta['cpu_ns'] / wall, 'gpu_percent': 100 * delta['gpu_ns'] / wall,
             'cpu_ns': delta['cpu_ns'], 'gpu_ns': delta['gpu_ns'],
+            'user_instructions': delta.get('instructions'),
             'user_instructions_per_s': delta['instructions'] * 1e9 / wall if 'instructions' in delta else None,
             'voluntary_per_s': delta['voluntary'] * 1e9 / wall, 'involuntary_per_s': delta['involuntary'] * 1e9 / wall,
             # Time spent ready to run but waiting for a CPU. It shows how crowded the machine was.
@@ -251,6 +253,9 @@ def window(sway, seconds, wallpaper=None):
         frames = result['frames'] = frame_stats(wallpaper.records(start, stop))
         if frames['commits'] >= 3:
             for side in pids:
+                instructions = result[side]['user_instructions']
+                if instructions is not None:
+                    result[side]['user_instructions_per_frame'] = instructions / frames['commits']
                 for engine in ('cpu', 'gpu'):
                     result[side][f'{engine}_us_per_frame'] = result[side][f'{engine}_ns'] / 1000 / frames['commits']
     result['compositor'] |= common.memory_kb(sway.pid, ())
@@ -289,6 +294,8 @@ SUMMARY = {'client CPU us/frame': ('client', 'cpu_us_per_frame'),
            'client GPU us/frame': ('client', 'gpu_us_per_frame'),
            'compositor GPU us/frame': ('compositor', 'gpu_us_per_frame'),
            'client CPU %': ('client', 'cpu_percent'), 'compositor CPU %': ('compositor', 'cpu_percent'),
+           'client user Minstr/frame': ('client', 'user_instructions_per_frame'),
+           'compositor user Minstr/frame': ('compositor', 'user_instructions_per_frame'),
            'client user Minstr/s': ('client', 'user_instructions_per_s'),
            'compositor user Minstr/s': ('compositor', 'user_instructions_per_s'),
            'client GPU %': ('client', 'gpu_percent'), 'compositor GPU %': ('compositor', 'gpu_percent'),
@@ -305,7 +312,7 @@ SUMMARY = {'client CPU us/frame': ('client', 'cpu_us_per_frame'),
            'rectangles': ('frames', 'rectangles'), 'second buffer %': ('frames', 'other_buffer_share'),
            'buffer held p50 ms': ('frames', 'buffer_held_ms', 'p50'),
            'buffer held max ms': ('frames', 'buffer_held_ms', 'max')}
-SCALE = {'Minstr/s': 1e-6, 'MiB': 1 / 1024, 'area %': 100, 'buffer %': 100}
+SCALE = {'Minstr/frame': 1e-6, 'Minstr/s': 1e-6, 'MiB': 1 / 1024, 'area %': 100, 'buffer %': 100}
 
 
 def summarise(windows):
