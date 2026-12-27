@@ -4,6 +4,12 @@ An animated ASCII pond for your terminal or Wayland desktop. The koi can follow 
 
 ![Three ASCII koi swimming between lily pads](assets/preview.gif)
 
+## The extra `o`
+
+The box was already empty in buffer A, so when A came round again the pond never told the compositor to erase the orange `o` left by buffer B. Comparing against the last frame shown cut [frames with stale pixels](bench/results/frames-581a892-vs-622d19f.json) from **115 of 625 to zero** in the two-buffer simulation.
+
+![Magnified pond frames. The boxed spot is empty in A, then orange in B. When A returns, the old compositor view keeps the orange character and the fixed one clears it.](assets/stale-pixels.png)
+
 ## Run it
 
 [Download v1.2.0 for Linux x86-64](https://github.com/Kxnar/koi-pond/releases/download/v1.2.0/koi-pond-linux-x86_64.tar.gz).
