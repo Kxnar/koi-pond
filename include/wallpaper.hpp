@@ -120,8 +120,12 @@ struct Output {
             wl_surface_destroy(surface);
         if (xdg_out)
             zxdg_output_v1_destroy(xdg_out);
-        if (wl_out)
-            wl_output_destroy(wl_out);
+        if (wl_out) {
+            if (wl_output_get_version(wl_out) >= WL_OUTPUT_RELEASE_SINCE_VERSION)
+                wl_output_release(wl_out);
+            else
+                wl_output_destroy(wl_out);
+        }
     }
 };
 
