@@ -154,13 +154,18 @@ build/san-fuzz_replay: tests/fuzz_replay.cpp build/san-config.o | build
 build/san-%: tests/%.cpp | build
 	$(CXX) $(CPPFLAGS) $(SAN_STRICT) $< -o $@ -ldl
 
+# Fontconfig can recurse past ASan's default 30 allocation frames. Keep the
+# prepareGlyphs caller in the trace even after Cairo has been unloaded.
+FONT_SAN_ENV = ASAN_OPTIONS="$(ASAN_OPTIONS):malloc_context_size=96" \
+               LSAN_OPTIONS="$(LSAN_OPTIONS):suppressions=$(CURDIR)/tests/lsan.supp"
+
 sanitize: $(SAN_TESTS)
-	LSAN_OPTIONS=suppressions=$(CURDIR)/tests/lsan.supp ./build/san-effects
-	LSAN_OPTIONS=suppressions=$(CURDIR)/tests/lsan.supp ./build/san-music
-	LSAN_OPTIONS=suppressions=$(CURDIR)/tests/lsan.supp ./build/san-weather
-	LSAN_OPTIONS=suppressions=$(CURDIR)/tests/lsan.supp ./build/san-damage
-	LSAN_OPTIONS=suppressions=$(CURDIR)/tests/lsan.supp ./build/san-golden
-	LSAN_OPTIONS=suppressions=$(CURDIR)/tests/lsan.supp ./build/san-fuzz_replay
+	./build/san-effects
+	./build/san-music
+	./build/san-weather
+	$(FONT_SAN_ENV) ./build/san-damage
+	$(FONT_SAN_ENV) ./build/san-golden
+	./build/san-fuzz_replay
 
 CLANGXX ?= clang++
 FUZZ_TIME ?= 20
