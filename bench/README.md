@@ -10,6 +10,8 @@ bench/power.sh                # battery draw, on battery only
 
 You need Python 3.11+, the build dependencies and Sway. Nothing runs in your own session. Refs are exported and built under `~/.cache/koi-pond-bench`, so the checkout stays as it is. Every run saves its JSON there too. Pass `--out bench/results/NAME.json` to keep one here, then run `bench/report.py` to refresh the tables below.
 
+For the WebAssembly demo, see the [browser benchmark](#browser-renderer).
+
 ## Drawing a frame
 
 The original CPU renderer ([`581a892`](https://github.com/Kxnar/koi-pond/commit/581a8922f0f3a0279e9d59029f8491f1f49c2b4f)) and the integrated renderer ([`622d19f`](https://github.com/Kxnar/koi-pond/commit/622d19f785d118513119ed187e187736f79816a1)). The frame hashes matched in all 1,250 comparisons. When the simulated compositor alternated buffers, 115 of 625 frames had stale pixels on the original build, compared with zero on the integrated build. [Raw frame data](results/frames-581a892-vs-622d19f.json).
@@ -104,6 +106,39 @@ The shared-memory comparison changes the whole renderer, so it cannot isolate an
 
 Sway alone, without a wallpaper: 0.000% CPU and 0.000% GPU.
 <!-- end -->
+
+## Browser renderer
+
+The original [WebAssembly build](https://github.com/Kxnar/koi-pond/commit/eb89cbe4a085c640755c1bb13c3c5437669b24fd) repainted changed cells but sent the whole image to Canvas every frame. [This version](https://github.com/Kxnar/koi-pond/commit/ed21f215d70ecdc8163541b1734ad4c3deecf523) sends just the changed spans. Both use the same simulation, glyph atlas, colours and 30 Hz animation clock.
+
+All 4,320 canvas frames matched. Rendering took less time in all 144 paired measurements. In clear weather at 1920×1080, the new renderer sent 5.4% of the image to Canvas per frame and took 0.780 ms, down from 2.698 ms.
+
+| Canvas | Weather | Before, ms | After, ms | Paired change | Faster pairs | Canvas calls | Area sent |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 1920×1080 | clear | 2.698 | 0.780 | -71.1% | 18/18 | 274 | 5.4% |
+| 1920×1080 | rain | 3.230 | 1.657 | -48.3% | 18/18 | 567 | 11.6% |
+| 1920×1080 | snow | 2.402 | 0.910 | -63.3% | 18/18 | 510 | 7.2% |
+| 1920×1080 | breeze | 2.898 | 1.135 | -59.8% | 18/18 | 329 | 6.6% |
+| 780×1688 | clear | 1.992 | 0.638 | -67.2% | 18/18 | 223 | 5.3% |
+| 780×1688 | rain | 1.602 | 0.757 | -52.7% | 18/18 | 399 | 11.4% |
+| 780×1688 | snow | 1.870 | 0.712 | -62.2% | 18/18 | 382 | 7.3% |
+| 780×1688 | breeze | 1.648 | 0.558 | -66.5% | 18/18 | 253 | 6.3% |
+
+The table shows the median time per frame across 18 pairs of 30-frame batches. Each pair covers the same second of animation in both builds. The percentage is the median of the paired changes, so it can differ from the ratio of the two medians. The last columns show the mean number of Canvas calls and the fraction of the visible image sent per frame. The original used one call covering 100%. [Raw timings, file hashes and frame checks](results/web-eb89cbe-vs-ed21f21.json).
+
+### Reproduce
+
+Use Linux with Node.js, git, tar, flock, the [web build dependencies](../web/README.md) and headless Chromium. Run from the repository root. Only benchmark trusted refs, as the script runs their build scripts.
+
+```sh
+npm install --prefix build --no-save --ignore-scripts playwright@1.58.2
+build/node_modules/.bin/playwright install --only-shell chromium
+NODE_PATH="$PWD/build/node_modules" node bench/web.cjs eb89cbe ed21f21 > web-results.json
+```
+
+- Each ref is exported with `git archive` and built using its own `web/build`. Playwright serves those four files locally by intercepting requests. Set `CHROME` to use an existing Chromium executable. This run used Chromium 148.0.7778.96, Playwright 1.58.2 and Node 26.15.1 on a shared Ryzen 7 5700U laptop. Both viewport sizes ran on that laptop. The 390×844 CSS viewport produces a 780×1688 canvas.
+- A fixed clock drives the page's own animation callback. After 90 warmup frames, a separate correctness pass reads every canvas frame back and compares SHA-256 hashes of all visible RGBA pixels. The benchmark rejects a frozen scene or a single mismatched frame. It counts the area of each `putImageData` call after clipping to the viewport.
+- Timing uses fresh pages with no readbacks or Canvas instrumentation. The builds alternate order each round (AB, BA). The browser's `performance.now()` measures synchronous wall time for simulation, rasterisation and Canvas submission in a tight loop. It excludes display refresh, asynchronous compositing, startup and resize. The test measures neither displayed frame rate nor energy use. Many small writes may cost more on other browsers and graphics backends.
 
 ## Checking screenshots
 

@@ -50,6 +50,8 @@ The wallpaper ran at a median 30 fps in all five configurations on a Ryzen 7 570
 
 With shared memory, the pond used 1.77% of one core, down from 2.89%. Direct buffers cut Sway’s CPU use at the cost of about 12 MiB more memory in the pond. Vulkan used the least client CPU overall, but its median GPU time went up and the ranges overlap. The laptop was plugged in. [Measurements, ranges and commands](bench/README.md)
 
+The [browser demo](bench/README.md#browser-renderer) sends changed rows of glyphs to Canvas. This cut median rendering time per frame by **48–71%** in headless Chromium across four weather modes and two canvas sizes. All 4,320 frame hashes matched the previous build.
+
 ## How it works
 
 Each fish follows a curved path. A travelling bend moves down its spine, and the nearest spine segment determines each character’s position on the fish. That keeps the markings attached as the fish turns.

@@ -28,3 +28,21 @@ npm install --prefix build --no-save --ignore-scripts playwright@1.58.2
 build/node_modules/.bin/playwright install --only-shell chromium
 NODE_PATH="$PWD/build/node_modules" node web/browser.cjs
 ```
+
+## Updating the canvas
+
+The C++ renderer builds a bit mask of nonblank rows for each 7×12 glyph.
+When a cell changes, it paints the new rows and clears any rows occupied only
+by the old glyph. That erases a moving tail even if a smaller glyph replaces it.
+
+While painting a row of cells, it groups changes separated by up to five
+unchanged cells. This trades a few extra pixels for fewer Canvas calls.
+It trims blank scanlines above and below each group using the combined row
+mask, then passes the rectangles to JavaScript in WebAssembly memory.
+A resize or change of water colour repaints the entire bitmap. If the browser
+restores a lost canvas, the complete bitmap is available even when paused.
+
+`web/check` also replays every rectangle onto a persistent image and compares
+it with the full bitmap after every frame, including the padded edges.
+See the [browser benchmark](../bench/README.md#browser-renderer) for the
+cost of drawing each scene and submitting it to Canvas.
