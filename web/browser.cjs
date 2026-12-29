@@ -32,6 +32,11 @@ async function check(browser, width, height) {
   await page.clock.runFor(200);
   assert.equal(await pixels(), first);
   assert.equal(await page.locator('#toggle').getAttribute('aria-label'), 'Play');
+  // A restored canvas starts blank. Repaint it without advancing the pond.
+  await canvas.evaluate(c => c.getContext('2d').clearRect(0, 0, c.width, c.height));
+  assert.notEqual(await pixels(), first);
+  await canvas.evaluate(c => c.dispatchEvent(new Event('contextrestored')));
+  assert.equal(await pixels(), first);
   assert.deepEqual(await canvas.boundingBox(), { x: 0, y: 0, width, height });
   for (const selector of ['footer', '#panel']) {
     if (selector === '#panel') await page.locator('#options').tap();

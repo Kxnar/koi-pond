@@ -29,6 +29,8 @@ for (const [w, h] of [[1920, 1080], [1728, 1080], [1080, 1440], [780, 1688], [72
   assert.equal(native.status, 0, native.stderr.toString());
   const reference = new Uint32Array(native.stdout.buffer, native.stdout.byteOffset, native.stdout.length / 4);
   const cols = Math.ceil(w / 7), size = cols * Math.ceil(h / 12);
+  const stride = cols * 7, height = Math.ceil(h / 12) * 12;
+  const screen = Buffer.alloc(stride * height * 4);
   let offset = 0;
   pond.resize(w, h);
   for (const [t, palette, weather, chase, x, y, press, bitmap] of trace) {
@@ -44,6 +46,19 @@ for (const [w, h] of [[1920, 1080], [1728, 1080], [1080, 1440], [780, 1688], [72
     }
     cells += size;
     ++frames;
+    // Replay only the submitted rectangles into a persistent canvas. Include
+    // the padding beyond the visible edges to catch partial last cells.
+    const frame = Buffer.from(pond.memory.buffer, pixels, screen.length);
+    const rects = new Int32Array(pond.memory.buffer, pond.damage(), pond.damageCount() * 4);
+    for (let i = 0; i < rects.length; i += 4) {
+      const x = rects[i], y = rects[i + 1], width = rects[i + 2], rows = rects[i + 3];
+      assert(x >= 0 && y >= 0 && width > 0 && rows > 0 && x + width <= stride && y + rows <= height);
+      for (let row = y; row < y + rows; ++row) {
+        const start = 4 * (row * stride + x);
+        frame.copy(screen, start, start, start + 4 * width);
+      }
+    }
+    assert(screen.equals(frame), `stale pixels at ${w}×${h} t=${t}`);
     if (!bitmap) continue;
     const rgba = new Uint32Array(pond.memory.buffer, pixels, cols * 7 * h);
     for (let row = 0; row < h; ++row) {
@@ -58,6 +73,8 @@ for (const [w, h] of [[1920, 1080], [1728, 1080], [1080, 1440], [780, 1688], [72
     ++bitmaps;
   }
   assert.equal(offset, reference.length);
+  pond.paint();
+  assert.equal(pond.damageCount(), 0, 'unchanged frame should make no Canvas calls');
 }
 console.log({ frames, cells, characterDifferences: chars, colourDifferences: colours, bitmaps });
 assert.equal(chars + colours, 0);

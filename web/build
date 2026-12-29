@@ -33,5 +33,6 @@ PY
 "$sdk/bin/clang++" -std=c++17 -O3 -fno-exceptions -fno-rtti -ffp-contract=off \
     -Iinclude -Ibuild -mexec-model=reactor -Wl,--strip-all,--threads=2 \
     -Wl,--export=resize,--export=configure,--export=pointer,--export=frame,--export=paint \
+    -Wl,--export=damage,--export=damageCount \
     web/pond.cpp -o build/site/pond.wasm
 cp web/index.html web/pond.js web/pond.css build/site/

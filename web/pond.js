@@ -32,7 +32,9 @@ async function start() {
       const bytes = new Uint8ClampedArray(pond.memory.buffer, address, width * height * 4);
       image = new ImageData(bytes, width, height);
     }
-    ctx.putImageData(image, 0, 0);
+    const rects = new Int32Array(pond.memory.buffer, pond.damage(), pond.damageCount() * 4);
+    for (let i = 0; i < rects.length; i += 4)
+      ctx.putImageData(image, 0, 0, rects[i], rects[i + 1], rects[i + 2], rects[i + 3]);
   }
 
   function configure() {
@@ -100,6 +102,10 @@ async function start() {
     options.setAttribute('aria-expanded', String(open));
   }
 
+  // The browser can discard the backing store even while paused.
+  canvas.addEventListener('contextrestored', () => {
+    if (image) ctx.putImageData(image, 0, 0);
+  });
   canvas.addEventListener('pointermove', interact);
   canvas.addEventListener('pointerdown', interact);
   toggle.onclick = () => { playing = !playing; sync(); };
