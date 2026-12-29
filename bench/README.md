@@ -14,6 +14,32 @@ Both native benchmarks default to 1920×1080. Pass `--size 1600 900` to change t
 
 For the WebAssembly demo, see the [browser benchmark](#browser-renderer).
 
+## Narrow glyphs on the CPU
+
+At 1600×900 the wallpaper uses six-pixel-wide characters. The old AVX2 renderer fell back to scalar blending at this width. [The new loop](https://github.com/Kxnar/koi-pond/commit/0c1d79ffbd0c0c9f5f866620851bbad1403e9ddb) blends a row in parallel and writes pixels 0–3 and 2–5 with identical values in the overlap. It handles a clipped right edge separately and repaints the union of the old and new ink rows in one pass. The seven-pixel atlas at 1080p already used AVX2, so it gained less.
+
+Against [345d533](https://github.com/Kxnar/koi-pond/commit/345d533904129b16c941fa9acd633c1ff1aefc9b), all **4,500 frame hashes matched**. Damage statistics were unchanged and neither build left any stale pixels. The new renderer was faster in 883 of 900 pairs. Eight fixed-clock screenshots per size also matched on headless Sway.
+
+| Output and raw data | Clear, 1 buffer (µs) | Rain, 2 buffers (µs) | Median CPU time saved | User instructions saved | Faster pairs |
+|---|---:|---:|---:|---:|---:|
+| [1366×768](results/frames-345d533-vs-0c1d79f-1366x768.json) | 184.5 → 158.9 | 330.7 → 263.7 | 13.9–19.0% | 27.5–35.5% | 299/300 |
+| [1600×900](results/frames-345d533-vs-0c1d79f-1600x900.json) | 195.7 → 160.3 | 366.8 → 284.1 | 18.2–22.4% | 35.9–43.7% | 299/300 |
+| [1920×1080](results/frames-345d533-vs-0c1d79f-1920x1080.json) | 186.5 → 177.9 | 408.7 → 383.4 | 4.1–6.9% | 2.1–4.3% | 285/300 |
+
+The ranges cover all ten combinations of scene and buffer count. Each percentage is the median paired change across 30 rounds. Each round compares the builds on the same core over 150 frames, using median thread CPU time and mean user instructions per frame. The [frame benchmark](#how-the-frame-benchmark-works) alternated build order. Its sign-test intervals excluded zero for all ten cases at each size.
+
+This was a warm-cache test on a shared Ryzen 7 5700U with GCC 16.2.1 and Cairo 1.18.6. A masked-store prototype reduced instructions but often took longer at 1080p, so the new loop uses overlapping stores. The stripped wallpaper executable grew by 4 KiB to 430,120 bytes.
+
+In a [separate headless Sway run](results/live-345d533-vs-0c1d79f-1600x900.json) at 1600×900 in clear weather, both builds alternated two direct buffers and submitted 150 frames in every five-second window. Client CPU time per frame fell in all ten pairs. The median paired reduction was **16.4%** (range 2.8–23.6%). The medians for each build were 647.7 and 553.4 µs. Client PSS was effectively unchanged at 15.93 and 15.94 MiB, and compositor CPU time rose in two pairs. This measures the wallpaper process on a virtual output. It says nothing about display latency or power draw.
+
+```sh
+nice -n 5 python3 bench/frames.py 345d533 0c1d79f --size 1366 768 --rounds 30 --frames 30
+nice -n 5 python3 bench/frames.py 345d533 0c1d79f --size 1600 900 --rounds 30 --frames 30
+nice -n 5 python3 bench/frames.py 345d533 0c1d79f --size 1920 1080 --rounds 30 --frames 30
+python3 bench/live.py --size 1600 900 --rounds 10 --seconds 5 --paused 3 \
+    before=345d533,KOI_RENDERER=cpu after=0c1d79f,KOI_RENDERER=cpu
+```
+
 ## Drawing a frame
 
 The original CPU renderer ([`581a892`](https://github.com/Kxnar/koi-pond/commit/581a8922f0f3a0279e9d59029f8491f1f49c2b4f)) and the integrated renderer ([`622d19f`](https://github.com/Kxnar/koi-pond/commit/622d19f785d118513119ed187e187736f79816a1)). The frame hashes matched in all 1,250 comparisons. When the simulated compositor alternated buffers, 115 of 625 frames had stale pixels on the original build, compared with zero on the integrated build. [Raw frame data](results/frames-581a892-vs-622d19f.json).
