@@ -255,6 +255,7 @@ MUTATIONS: list[Mutation] = [
         "leave stale rows when replacing a glyph",
         "damage",
         matches=2,
+        extra=("if (!full)\n                    ink |=", "if (!full && !cell.ch)\n                    ink |="),
     ),
     Mutation(
         "blit_oob_right_edge",
@@ -264,7 +265,8 @@ MUTATIONS: list[Mutation] = [
         "int end = cw;",
         "write past right edge on non-multiple widths",
         "render",
-        matches=3,
+        matches=2,
+        extra=("if (n && changed[n - 1] * cw + cw > w)", "if (false)"),
     ),
     # --- damage cover ---
     Mutation(

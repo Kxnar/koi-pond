@@ -1354,16 +1354,35 @@ struct Pond {
     }
 
     __attribute__((always_inline, target("avx2,bmi,bmi2")))
-    static inline void blit8Avx2(uint32_t *dst, const uint16_t *trow, __m256i v_base,
-                                 __m256i v_diff, __m256i mask8_lo, __m256i mask8_hi) {
-        __m256i tall = _mm256_broadcastsi128_si256(
+    static inline __m256i blend8Avx2(const uint16_t *trow, __m256i base, __m256i diff,
+                                     __m256i mask_lo, __m256i mask_hi) {
+        // Glyph rows are padded to at least eight weights in prepareGlyphs.
+        // water*256 + (fg - water)*t stays in [0, 65280], so 16-bit arithmetic is exact.
+        __m256i weights = _mm256_broadcastsi128_si256(
             _mm_loadu_si128(reinterpret_cast<const __m128i *>(trow)));
-        __m256i tlo = _mm256_shuffle_epi8(tall, mask8_lo);
-        __m256i thi = _mm256_shuffle_epi8(tall, mask8_hi);
-        __m256i plo = _mm256_srli_epi16(_mm256_add_epi16(v_base, _mm256_mullo_epi16(v_diff, tlo)), 8);
-        __m256i phi = _mm256_srli_epi16(_mm256_add_epi16(v_base, _mm256_mullo_epi16(v_diff, thi)), 8);
-        __m256i out = _mm256_packus_epi16(plo, phi);
+        __m256i lo = _mm256_shuffle_epi8(weights, mask_lo);
+        __m256i hi = _mm256_shuffle_epi8(weights, mask_hi);
+        lo = _mm256_srli_epi16(_mm256_add_epi16(base, _mm256_mullo_epi16(diff, lo)), 8);
+        hi = _mm256_srli_epi16(_mm256_add_epi16(base, _mm256_mullo_epi16(diff, hi)), 8);
+        return _mm256_packus_epi16(lo, hi);
+    }
+
+    __attribute__((always_inline, target("avx2,bmi,bmi2")))
+    static inline void blit8Avx2(uint32_t *dst, const uint16_t *trow, __m256i base,
+                                 __m256i diff, __m256i mask_lo, __m256i mask_hi) {
+        __m256i out = blend8Avx2(trow, base, diff, mask_lo, mask_hi);
         _mm256_storeu_si256(reinterpret_cast<__m256i *>(dst), out);
+    }
+
+    __attribute__((always_inline, target("avx2,bmi,bmi2")))
+    static inline void storeNarrowAvx2(uint32_t *dst, __m256i pixels, int width) {
+        if (width == 3) {
+            std::memcpy(dst, &pixels, 3 * sizeof(uint32_t));
+        } else {
+            _mm_storeu_si128(reinterpret_cast<__m128i *>(dst), _mm256_castsi256_si128(pixels));
+            _mm_storeu_si128(reinterpret_cast<__m128i *>(dst + (width - 4)),
+                             _mm256_extracti128_si256(pixels, 1));
+        }
     }
 
     __attribute__((target("avx2,bmi,bmi2")))
@@ -1371,16 +1390,9 @@ struct Pond {
                           const Cell *grow, const Cell *prow, const int *changed, int n) const {
         const uint32_t wrgb = water_rgb & 0xffffffu;
         const __m256i v_water = _mm256_set1_epi32(int(wrgb));
-        const __m128i v_water128 = _mm256_castsi256_si128(v_water);
         const __m128i v_water_u16 = _mm_cvtepu8_epi16(_mm_cvtsi32_si128(int(wrgb)));
         const __m256i v_base = _mm256_broadcastq_epi64(_mm_slli_epi16(v_water_u16, 8));
         // Shuffle 8 uint16_t weights into two ymm regs so vpackuswb lands pixels in order.
-        const __m256i mask7_lo = _mm256_setr_epi8(
-            0, 1, 0, 1, 0, 1, 0, 1, 2, 3, 2, 3, 2, 3, 2, 3,
-            6, 7, 6, 7, 6, 7, 6, 7, 8, 9, 8, 9, 8, 9, 8, 9);
-        const __m256i mask7_hi = _mm256_setr_epi8(
-            4, 5, 4, 5, 4, 5, 4, 5, 6, 7, 6, 7, 6, 7, 6, 7,
-            10, 11, 10, 11, 10, 11, 10, 11, 12, 13, 12, 13, 12, 13, 12, 13);
         const __m256i mask8_lo = _mm256_setr_epi8(
             0, 1, 0, 1, 0, 1, 0, 1, 2, 3, 2, 3, 2, 3, 2, 3,
             8, 9, 8, 9, 8, 9, 8, 9, 10, 11, 10, 11, 10, 11, 10, 11);
@@ -1391,12 +1403,66 @@ struct Pond {
         const uint16_t *gt_base = glyph_t.data();
         const int tstride = glyph_t_stride;
 
+        if (cw < 3) {
+            blitRowCellsPortable(buffer, py0, max_j, water_rgb, full, grow, prow, changed, n);
+            return;
+        }
+        // Changed columns are sorted. Only the last can be clipped, so
+        // handle it once and let both vector loops assume full cells.
+        if (n && changed[n - 1] * cw + cw > w) {
+            --n;
+            blitRowCellsPortable(buffer, py0, max_j, water_rgb, full, grow, prow, changed + n, 1);
+        }
+
+        const int width = cw, pitch = w;
+        const size_t glyph_rows = ch;
+        if (width <= 8) {
+            // For widths 4–8 store the first and last four pixels. Shift the
+            // upper lane back by two bytes per overlapping weight so the two
+            // stores agree. Width five uses [0 1 2 3] and [1 2 3 4].
+            const __m256i overlap = _mm256_set_m128i(_mm_set1_epi8(2 * (8 - width)), _mm_setzero_si128());
+            const __m256i narrow_lo = _mm256_sub_epi8(mask8_lo, overlap);
+            const __m256i narrow_hi = _mm256_sub_epi8(mask8_hi, overlap);
+            for (int ci = 0; ci < n; ci++) {
+                int x = changed[ci];
+                Cell cell = grow[x];
+                int px = x * width;
+                // A blank row in the new glyph has zero weights, so blending
+                // the union of both masks also erases the old glyph's ink.
+                const uint64_t mark = glyph_row_mask[uint8_t(cell.ch)];
+                uint64_t ink = mark;
+                if (!full)
+                    ink |= glyph_row_mask[uint8_t(prow[x].ch)];
+                ink &= valid_rows;
+                if (!mark) {
+                    while (ink) {
+                        int j = __builtin_ctzll(ink);
+                        ink &= ink - 1;
+                        uint32_t *dst = buffer + (py0 + j) * pitch + px;
+                        storeNarrowAvx2(dst, v_water, width);
+                    }
+                    continue;
+                }
+                __m128i fg_u16 = _mm_cvtepu8_epi16(_mm_cvtsi32_si128(int(cell.rgb)));
+                __m256i v_diff = _mm256_broadcastq_epi64(_mm_sub_epi16(fg_u16, v_water_u16));
+                size_t gi = size_t(uint8_t(cell.ch) - 33);
+                const uint16_t *gt = gt_base + gi * glyph_rows * 8;
+                while (ink) {
+                    int j = __builtin_ctzll(ink);
+                    ink &= ink - 1;
+                    __m256i out = blend8Avx2(gt + j * 8, v_base, v_diff, narrow_lo, narrow_hi);
+                    uint32_t *dst = buffer + (py0 + j) * pitch + px;
+                    storeNarrowAvx2(dst, out, width);
+                }
+            }
+            return;
+        }
+
         for (int ci = 0; ci < n; ci++) {
             int x = changed[ci];
             Cell cell = grow[x];
             Cell prev = prow[x];
-            int px = x * cw;
-            int end = std::min(cw, w - px);
+            int px = x * width;
             uint64_t new_mask = cell.ch ? (glyph_row_mask[uint8_t(cell.ch)] & valid_rows) : 0;
             uint64_t clear_mask = 0;
             if (!full && prev.ch && prev.ch != cell.ch)
@@ -1405,75 +1471,37 @@ struct Pond {
             while (clear_mask) {
                 int j = __builtin_ctzll(clear_mask);
                 clear_mask &= clear_mask - 1;
-                uint32_t *dst = buffer + (py0 + j) * w + px;
-                if (end == 7) {
-                    _mm_storeu_si128(reinterpret_cast<__m128i *>(dst), v_water128);
-                    _mm_storeu_si128(reinterpret_cast<__m128i *>(dst + 3), v_water128);
-                } else if (end >= 8) {
-                    for (int i = 0; i + 8 <= end; i += 8)
-                        _mm256_storeu_si256(reinterpret_cast<__m256i *>(dst + i), v_water);
-                    if (end & 7)
-                        _mm256_storeu_si256(reinterpret_cast<__m256i *>(dst + end - 8), v_water);
-                } else {
-                    for (int i = 0; i < end; i++)
-                        dst[i] = wrgb;
-                }
+                uint32_t *dst = buffer + (py0 + j) * pitch + px;
+                for (int i = 0; i + 8 <= width; i += 8)
+                    _mm256_storeu_si256(reinterpret_cast<__m256i *>(dst + i), v_water);
+                if (width & 7)
+                    _mm256_storeu_si256(reinterpret_cast<__m256i *>(dst + width - 8), v_water);
             }
 
             if (!new_mask)
                 continue;
 
-            // (water*256 + (fg - water)*t) stays in [0, 65280], so unsigned 16-bit mod 2^16 is exact.
             __m128i fg_u16 = _mm_cvtepu8_epi16(_mm_cvtsi32_si128(int(cell.rgb)));
             __m256i v_diff = _mm256_broadcastq_epi64(_mm_sub_epi16(fg_u16, v_water_u16));
             size_t gi = size_t(uint8_t(cell.ch) - 33);
-            const uint16_t *gt = gt_base + gi * size_t(ch) * size_t(tstride);
+            const uint16_t *gt = gt_base + gi * glyph_rows * size_t(tstride);
 
-            if (end == 7) {
-                while (new_mask) {
-                    int j = __builtin_ctzll(new_mask);
-                    new_mask &= new_mask - 1;
-                    const uint16_t *trow = gt + size_t(j) * size_t(tstride);
-                    __m256i tall = _mm256_broadcastsi128_si256(
-                        _mm_loadu_si128(reinterpret_cast<const __m128i *>(trow)));
-                    __m256i tlo = _mm256_shuffle_epi8(tall, mask7_lo);
-                    __m256i thi = _mm256_shuffle_epi8(tall, mask7_hi);
-                    __m256i plo = _mm256_srli_epi16(_mm256_add_epi16(v_base, _mm256_mullo_epi16(v_diff, tlo)), 8);
-                    __m256i phi = _mm256_srli_epi16(_mm256_add_epi16(v_base, _mm256_mullo_epi16(v_diff, thi)), 8);
-                    __m256i out = _mm256_packus_epi16(plo, phi);
-                    uint32_t *dst = buffer + (py0 + j) * w + px;
-                    _mm_storeu_si128(reinterpret_cast<__m128i *>(dst), _mm256_castsi256_si128(out));
-                    _mm_storeu_si128(reinterpret_cast<__m128i *>(dst + 3), _mm256_extracti128_si256(out, 1));
-                }
-            } else if (end >= 8) {
-                bool sparse_ok = full || !prev.ch || prev.ch == cell.ch;
-                const uint8_t *gxmin = &glyph_xmin[gi * size_t(ch)];
-                const uint8_t *gxend = &glyph_xend[gi * size_t(ch)];
-                while (new_mask) {
-                    int j = __builtin_ctzll(new_mask);
-                    new_mask &= new_mask - 1;
-                    const uint16_t *trow = gt + size_t(j) * size_t(tstride);
-                    uint32_t *dst = buffer + (py0 + j) * w + px;
-                    if (sparse_ok && int(gxend[j]) - int(gxmin[j]) <= 8) {
-                        if (int(gxmin[j]) < end) {
-                            int start = std::min(int(gxmin[j]), end - 8);
-                            blit8Avx2(dst + start, trow + start, v_base, v_diff, mask8_lo, mask8_hi);
-                        }
-                    } else {
-                        for (int i = 0; i + 8 <= end; i += 8)
-                            blit8Avx2(dst + i, trow + i, v_base, v_diff, mask8_lo, mask8_hi);
-                        if (end & 7)
-                            blit8Avx2(dst + end - 8, trow + end - 8, v_base, v_diff, mask8_lo, mask8_hi);
-                    }
-                }
-            } else {
-                while (new_mask) {
-                    int j = __builtin_ctzll(new_mask);
-                    new_mask &= new_mask - 1;
-                    const uint16_t *trow = gt + size_t(j) * size_t(tstride);
-                    uint32_t *dst = buffer + (py0 + j) * w + px;
-                    for (int i = 0; i < end; i++)
-                        dst[i] = mix256(wrgb, cell.rgb, trow[i]);
+            bool sparse_ok = full || !prev.ch || prev.ch == cell.ch;
+            const uint8_t *gxmin = &glyph_xmin[gi * glyph_rows];
+            const uint8_t *gxend = &glyph_xend[gi * glyph_rows];
+            while (new_mask) {
+                int j = __builtin_ctzll(new_mask);
+                new_mask &= new_mask - 1;
+                const uint16_t *trow = gt + size_t(j) * size_t(tstride);
+                uint32_t *dst = buffer + (py0 + j) * pitch + px;
+                if (sparse_ok && int(gxend[j]) - int(gxmin[j]) <= 8) {
+                    int start = std::min(int(gxmin[j]), width - 8);
+                    blit8Avx2(dst + start, trow + start, v_base, v_diff, mask8_lo, mask8_hi);
+                } else {
+                    for (int i = 0; i + 8 <= width; i += 8)
+                        blit8Avx2(dst + i, trow + i, v_base, v_diff, mask8_lo, mask8_hi);
+                    if (width & 7)
+                        blit8Avx2(dst + width - 8, trow + width - 8, v_base, v_diff, mask8_lo, mask8_hi);
                 }
             }
         }

@@ -112,6 +112,45 @@ static void playback(int w, int h, const char *mode, const std::vector<int> &ord
     std::printf("%dx%d %-6s cover costs %.1f%% more than the best\n", w, h, mode, 100 * (cost / best - 1));
 }
 
+// The two overlapping stores must agree in the middle and stop at the
+// edge, even when the last cell has fewer pixels than the width of a glyph.
+static void narrowGlyphs() {
+#if defined(__x86_64__)
+    if (!useAvx2())
+        return;
+    constexpr uint32_t water = 0x912438, guard = 0xdeadbeef;
+    for (int cw = 3; cw <= 9; ++cw) {
+        for (int last = 1; last <= cw; ++last) {
+            Pond pond(3 * cw + last, 12, false, false, {cw, 12});
+            pond.prepareGlyphs(true);
+            // Draw a full cell and a clipped one. Leave their neighbours untouched.
+            const int changed[] = {1, 3};
+            std::vector<uint32_t> pixels(pond.w * pond.h + 8, guard);
+            for (int y = 0; y < pond.h; ++y)
+                for (int x : changed)
+                    std::fill_n(&pixels[y * pond.w + x * cw], x == 1 ? cw : last, water);
+            auto expected = pixels;
+            Cell prev[4]{}, next[4]{};
+            for (int c = 33; c <= 127; ++c) {
+                // Replace each mark with the next, then erase the last one.
+                next[1] = next[3] = c == 127 ? Cell{} : Cell{0x38fed1, char(c)};
+                for (int y = 0; y < pond.h; ++y) {
+                    for (int x : changed) {
+                        for (int i = 0; i < (x == 1 ? cw : last); ++i) {
+                            const unsigned a = next[x].ch ? pond.glyphRow(next[x].ch, y)[i] : 0;
+                            expected[y * pond.w + x * cw + i] = mix256(water, next[x].rgb, a + (a >> 7));
+                        }
+                    }
+                }
+                pond.blitRowCellsAvx2(pixels.data(), 0, pond.h, water, false, next, prev, changed, 2);
+                assert(pixels == expected);
+                prev[1] = prev[3] = next[1];
+            }
+        }
+    }
+#endif
+}
+
 // Rebuilding the same glyph size must not strand a fresh font cache on
 // every resize. Measure live allocations after destroying each pond.
 static void resizeGlyphs() {
@@ -141,6 +180,7 @@ static void resizeGlyphs() {
 
 int main() {
     resizeGlyphs();
+    narrowGlyphs();
     randomMasks();
     std::vector<std::thread> modes;
     for (const char *mode : Weather::names)
