@@ -13,7 +13,8 @@
 #include <unistd.h>
 #include <wayland-client-core.h>
 
-enum { COMMIT = 1, RELEASE = 2, CAPACITY = 1 << 16, WIDTH = 1920, HEIGHT = 1080 };
+// live.py supplies the headless output dimensions at compile time.
+enum { COMMIT = 1, RELEASE = 2, CAPACITY = 1 << 16 };
 struct record {
     int64_t time;
     uint64_t object, buffer, area;

@@ -1,5 +1,6 @@
 """Shared by the benchmarks: builds of git refs, the measuring lock, statistics and machine details."""
 
+import argparse
 import ctypes
 import fcntl
 import hashlib
@@ -25,8 +26,19 @@ BENCH = ROOT / 'bench'
 HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
 CACHE = Path(os.environ.get('KOI_BENCH_CACHE', HOME / '.cache/koi-pond-bench'))
 WORK = 'work'
+DEFAULT_SIZE = (1920, 1080)
 # The last commit before performance work began.
 BASE = '581a892'
+
+
+def add_size_option(parser):
+    def dimension(value):
+        pixels = int(value)
+        if not 8 <= pixels <= 8192:
+            raise argparse.ArgumentTypeError('Each dimension must be between 8 and 8192 pixels.')
+        return pixels
+    parser.add_argument('--size', type=dimension, nargs=2, metavar=('WIDTH', 'HEIGHT'), default=DEFAULT_SIZE,
+                        help='output size in pixels (default 1920 1080)')
 
 
 def run(*args, **options):

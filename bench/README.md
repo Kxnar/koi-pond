@@ -10,6 +10,8 @@ bench/power.sh                # battery draw, on battery only
 
 You need Python 3.11+, the build dependencies and Sway. Nothing runs in your own session. Refs are exported and built under `~/.cache/koi-pond-bench`, so the checkout stays as it is. Every run saves its JSON there too. Pass `--out bench/results/NAME.json` to keep one here, then run `bench/report.py` to refresh the tables below.
 
+Both native benchmarks default to 1920×1080. Pass `--size 1600 900` to change the output and the glyph size the wallpaper selects. Outside the bundled 7×12 atlas, install Cairo and DejaVu Sans Mono Bold for the same font rasterisation. Both refs use the same host libraries.
+
 For the WebAssembly demo, see the [browser benchmark](#browser-renderer).
 
 ## Drawing a frame
@@ -153,7 +155,7 @@ The test starts a private compositor, freezes the clock at eight points and comp
 
 ## How the frame benchmark works
 
-`frames.cpp` is compiled against each ref's own headers with the flags from that ref's Makefile. It calls `drawDamageWithState`, the function the wallpaper calls, at 1920x1080 and 30 steps a second. Each round draws five stretches of consecutive frames spread over one 68 second lap of the pond. The first four frames of a stretch are not counted. The effects scene runs the real interaction code with following, chasing, clicks and music all on, and its cost is included.
+`frames.cpp` is compiled against each ref's own headers with the flags from that ref's Makefile. It calls `drawDamageWithState`, the function the wallpaper calls, at the selected size and 30 steps a second. Each round draws five stretches of consecutive frames spread over one 68 second lap of the pond. The first four frames of a stretch are not counted. The effects scene runs the real interaction code with following, chasing, clicks and music all on, and its cost is included.
 
 - The two builds take turns in ABBA order, in fresh processes, pinned to whichever core was idlest just before the round.
 - Times are thread CPU time per frame. Each cell is the median over rounds, with the lowest and highest round in brackets.
@@ -166,7 +168,7 @@ The test starts a private compositor, freezes the clock at eight points and comp
 
 ## How the live benchmark works
 
-`live.py` starts a headless Sway at 1920x1080 and 60 Hz with the GLES2 renderer and private runtime and settings folders. The wallpaper runs at its default 30 fps with clear weather. The order of the variants reverses each round. Each runs in a fresh process and gets 1.5 seconds to settle. In the first round it is then paused through its settings file and measured again. Edit `VARIANTS` or pass your own, for example `bench/live.py old=581a892,KOI_RENDERER=cpu new=work,KOI_RENDERER=cpu`.
+`live.py` starts a headless Sway at the selected size and 60 Hz with the GLES2 renderer and private runtime and settings folders. The wallpaper runs at its default 30 fps with clear weather. The order of the variants reverses each round. Each runs in a fresh process and gets 1.5 seconds to settle. In the first round it is then paused through its settings file and measured again. Edit `VARIANTS` or pass your own, for example `bench/live.py old=581a892,KOI_RENDERER=cpu new=work,KOI_RENDERER=cpu`.
 
 - CPU time is the kernel's own nanosecond count for the whole process, as a share of one core.
 - Instructions per frame are user-space instruction counts divided by the number of wallpaper commits in that window. Both processes use the same denominator.

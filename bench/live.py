@@ -30,7 +30,6 @@ VARIANTS = ('shm-base=base,KOI_RENDERER=cpu,KOI_BUFFERS=shm', 'shm=work,KOI_REND
 RECORD = struct.Struct('<qQQQII')
 CAPACITY = 1 << 16
 COMMIT, RELEASE = 1, 2
-SCREEN = 1920 * 1080
 
 
 def wait_for(done, seconds, what):
@@ -42,19 +41,23 @@ def wait_for(done, seconds, what):
     sys.exit(f'Timed out waiting for {what}')
 
 
-def trace_library():
+def trace_library(size):
+    width, height = size
     source = BENCH / 'trace.c'
-    library = CACHE / 'koi-bench-trace.so'
+    library = CACHE / f'{width}x{height}' / 'koi-bench-trace.so'
     if not library.exists() or library.stat().st_mtime < source.stat().st_mtime:
-        CACHE.mkdir(parents=True, exist_ok=True)
-        common.run('gcc', '-O2', '-Wall', '-Wextra', '-shared', '-fPIC', str(source), '-o', str(library), '-ldl')
+        library.parent.mkdir(parents=True, exist_ok=True)
+        common.run('gcc', '-O2', '-Wall', '-Wextra', '-shared', '-fPIC', f'-DWIDTH={width}', f'-DHEIGHT={height}',
+                   str(source), '-o', str(library), '-ldl')
     return library
 
 
 class Sway:
-    """A headless 1920x1080 Sway on the GPU, with its own runtime folder and settings."""
+    """A headless Sway on the GPU, with its own runtime folder and settings."""
 
-    def __init__(self, scanout=False):
+    def __init__(self, scanout=False, size=common.DEFAULT_SIZE):
+        self.size = size
+        width, height = size
         # /run/user keeps the socket path short.
         self.dir = Path(tempfile.mkdtemp(prefix='koi-bench-', dir=os.environ.get('XDG_RUNTIME_DIR')))
         self.children = []
@@ -73,7 +76,7 @@ class Sway:
         (theme / 'current').write_text('bench')
         roles = 'bg fg fg_muted cyan green green_bright magenta accent accent_bright'.split()
         (theme / 'palettes/bench.toml').write_text('[colors]\n' + ''.join(f'{r} = "#808080"\n' for r in roles))
-        (self.dir / 'sway.conf').write_text('xwayland disable\noutput * mode --custom 1920x1080@60Hz\n')
+        (self.dir / 'sway.conf').write_text(f'xwayland disable\noutput * mode --custom {width}x{height}@60Hz\n')
         self.env = {'PATH': os.environ['PATH'], 'HOME': str(self.dir / 'home'), 'LANG': 'C.UTF-8',
                     'XDG_RUNTIME_DIR': str(self.dir), 'XDG_CONFIG_HOME': str(self.dir / 'config'),
                     'XDG_CACHE_HOME': str(CACHE / 'shaders'), 'GDK_BACKEND': 'wayland', 'NO_AT_BRIDGE': '1',
@@ -131,7 +134,7 @@ class Wallpaper:
             with open(file, 'w+b') as f:
                 f.truncate(8 + CAPACITY * RECORD.size)
                 self.trace = mmap.mmap(f.fileno(), 0)
-            env |= {'LD_PRELOAD': str(trace_library()), 'KOI_BENCH_TRACE': str(file)}
+            env |= {'LD_PRELOAD': str(trace_library(sway.size)), 'KOI_BENCH_TRACE': str(file)}
         self.log = sway.dir / 'wallpaper.log'
         self.process = sway.spawn(command, self.log, **env)
         self.pid = self.process.pid
@@ -207,7 +210,7 @@ def usage(before, after):
             'run_queue_percent': 100 * delta['wait_ns'] / wall}
 
 
-def frame_stats(records):
+def frame_stats(records, size):
     """Intervals between commits, damage, and how the two shared-memory buffers are used."""
     commits = [r for r in records if r[5] == COMMIT]
     if len(commits) < 3:
@@ -226,7 +229,7 @@ def frame_stats(records):
     result = {'commits': len(commits), 'fps': 1000 * len(gaps) / sum(gaps),
               'interval_ms': {n: common.percentile(gaps, s) for n, s in
                               (('p50', .5), ('p95', .95), ('p99', .99), ('max', 1))},
-              'damage_share': sum(r[3] for r in commits) / len(commits) / SCREEN,
+              'damage_share': sum(r[3] for r in commits) / len(commits) / (size[0] * size[1]),
               'rectangles': sum(r[4] for r in commits) / len(commits),
               # Shared memory has two slots. Vulkan rotates through a swapchain instead.
               'buffers_seen': len(set(buffers)),
@@ -250,7 +253,7 @@ def window(sway, seconds, wallpaper=None):
     if wallpaper:
         # Reading smaps briefly blocks the process, so wait until the counters are read.
         result['client'] |= wallpaper.memory()
-        frames = result['frames'] = frame_stats(wallpaper.records(start, stop))
+        frames = result['frames'] = frame_stats(wallpaper.records(start, stop), sway.size)
         if frames['commits'] >= 3:
             for side in pids:
                 instructions = result[side]['user_instructions']
@@ -274,9 +277,9 @@ class Variant:
         self.build.make('-j2', 'libpond.so' if self.python else 'koi-wallpaper')
 
 
-def prepare(texts):
+def prepare(texts, size=common.DEFAULT_SIZE):
     log('Building')
-    trace_library()
+    trace_library(size)
     variants = [Variant(text) for text in texts]
     if len({v.name for v in variants}) < len(variants):
         sys.exit('Give every variant its own name')
@@ -329,6 +332,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('variants', nargs='*', default=VARIANTS, help=f'default: {" ".join(VARIANTS)}')
     parser.add_argument('--base', default=common.BASE)
+    common.add_size_option(parser)
     parser.add_argument('--rounds', type=int, default=3)
     parser.add_argument('--seconds', type=float, default=3, help='length of each moving window')
     parser.add_argument('--paused', type=float, default=3, help='length of the paused window in the first round')
@@ -340,14 +344,14 @@ def main():
     if args.long:
         args.rounds, args.seconds, args.paused = 8, 8, 20
     signal.signal(signal.SIGTERM, lambda *_: sys.exit('Stopped'))
-    variants = prepare([re.sub('=base\\b', f'={args.base}', v) for v in args.variants])
+    variants = prepare([re.sub('=base\\b', f'={args.base}', v) for v in args.variants], args.size)
     results = [{'name': v.name, 'build': v.build.label, 'env': v.env, 'moving': [], 'paused': []} for v in variants]
     idle = []
 
     with common.measuring() as lock:
         before = common.conditions()
         log(f'Measuring with load average {before["load"][0]:.1f}')
-        sway = Sway(args.scanout)
+        sway = Sway(args.scanout, args.size)
         try:
             time.sleep(1)
             idle.append(window(sway, 2))
@@ -371,7 +375,8 @@ def main():
         finally:
             sway.close()
         full = common.report('live', before, list({v.build.key: v.build for v in variants}.values()),
-                             renderer=sway.renderer, direct_scanout=args.scanout, idle_compositor=idle, results=results)
+                             size=args.size, renderer=sway.renderer, direct_scanout=args.scanout,
+                             idle_compositor=idle, results=results)
     full['idle_summary'] = summarise(idle)
     for result in results:
         result['summary'] = {state: summarise(result[state]) for state in ('moving', 'paused')}

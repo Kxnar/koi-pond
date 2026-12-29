@@ -1,5 +1,5 @@
 // Time or check the renderer's real per-frame path, built against any ref's headers.
-// Usage: frames time|check SCENE BUFFERS SEGMENTS FRAMES CPU
+// Usage: frames time|check SCENE BUFFERS SEGMENTS FRAMES CPU [WIDTH HEIGHT]
 #if __has_include("pond.hpp")
 #include "pond.hpp"
 #else
@@ -24,7 +24,6 @@
 namespace koi {} // Missing before the split
 using namespace koi;
 
-static constexpr int W = 1920, H = 1080;
 static constexpr double fps = 30;
 // The reference palette from pond.toml.
 static const uint32_t colors[] = {0x19191b, 0x304849, 0x496464, 0x203024, 0x467042, 0x619459,
@@ -61,18 +60,24 @@ static int64_t cpu_ns() {
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
     return t.tv_sec * 1000000000LL + t.tv_nsec;
 }
-static uint64_t digest(const uint32_t *pixels) {
+static uint64_t digest(const uint32_t *pixels, int count) {
     uint64_t h = 0x9e3779b97f4a7c15, v;
-    for (int i = 0; i < W * H; i += 2) {
+    for (int i = 0; i + 1 < count; i += 2) {
         std::memcpy(&v, pixels + i, 8);
         h = (h ^ v) * 0xff51afd7ed558ccd;
         h ^= h >> 32;
     }
+    if (count & 1)
+        h = (h ^ pixels[count - 1]) * 0xff51afd7ed558ccd;
     return h;
 }
 
 int main(int argc, char **argv) {
-    if (argc != 7)
+    if (argc != 7 && argc != 9)
+        return 2;
+    const int W = argc == 9 ? std::atoi(argv[7]) : 1920;
+    const int H = argc == 9 ? std::atoi(argv[8]) : 1080;
+    if (W < 8 || H < 8 || W > 8192 || H > 8192)
         return 2;
     const bool check = !std::strcmp(argv[1], "check");
     const char *scene = argv[2];
@@ -81,8 +86,13 @@ int main(int argc, char **argv) {
         cpu_set_t set;
         CPU_ZERO(&set);
         CPU_SET(cpu, &set);
-        sched_setaffinity(0, sizeof set, &set);
+        if (sched_setaffinity(0, sizeof set, &set) != 0) {
+            std::perror("sched_setaffinity");
+            return 1;
+        }
     }
+    if (buffers < 1 || buffers > 2)
+        return 2;
     const bool interactive = !std::strcmp(scene, "effects");
 
     Pond pond(W, H);
@@ -95,9 +105,12 @@ int main(int argc, char **argv) {
 #endif
     // Shared mappings, like the wallpaper's own buffers.
     Slot slots[2];
-    for (int i = 0; i < buffers; i++)
+    for (int i = 0; i < buffers; i++) {
         slots[i].pixels = static_cast<uint32_t *>(
             mmap(nullptr, W * H * 4, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0));
+        if (slots[i].pixels == MAP_FAILED)
+            return 1;
+    }
     std::vector<uint32_t> screen, old;
     std::vector<uint8_t> covered;
     if (check) {
@@ -196,7 +209,7 @@ int main(int argc, char **argv) {
                 stale += screen[i] != slot.pixels[i];
                 touched += covered[i];
             }
-            std::printf("%016llx %lld %d %zu %d %d\n", static_cast<unsigned long long>(digest(slot.pixels)),
+            std::printf("%016llx %lld %d %zu %d %d\n", static_cast<unsigned long long>(digest(slot.pixels, W * H)),
                         static_cast<long long>(area), touched, damage.size(), cells, stale);
         }
     }
